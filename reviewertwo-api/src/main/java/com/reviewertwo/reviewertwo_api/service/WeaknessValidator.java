@@ -18,7 +18,7 @@ public class WeaknessValidator {
     private static final Logger log = LoggerFactory.getLogger(WeaknessValidator.class);
     private static final Set<String> SEVERITIES = Set.of("high", "medium", "low");
 
-    /** Drops weaknesses without a valid sectionRef; ids are assigned by the server. */
+    /** Drops weaknesses without a valid sectionRef or an unverifiable quote; ids are assigned by the server. */
     public List<WeaknessDto> validate(ReviewerType type, List<ReviewSchemas.RawWeakness> raw,
                                       RubricPrompts.PromptInput input) {
         if (raw == null) {
@@ -42,11 +42,28 @@ public class WeaknessValidator {
             if (!SEVERITIES.contains(severity)) severity = "medium";
             String quote = w.evidenceQuote() == null ? "" : w.evidenceQuote().strip();
             if (quote.length() > 200) quote = quote.substring(0, 200);
+
+            // verbatim check: a quote in another section moves the weakness there; a quote found nowhere drops it
+            String nq = RubricPrompts.norm(quote);
+            if (nq.length() >= 12 && !input.normTextByRef().getOrDefault(ref, "").contains(nq)) {
+                String elsewhere = null;
+                for (Map.Entry<String, String> e : input.normTextByRef().entrySet()) {
+                    if (e.getValue().contains(nq)) { elsewhere = e.getKey(); break; }
+                }
+                if (elsewhere == null) {
+                    dropped++;
+                    log.info("{} reviewer: dropped weakness, quote not found in paper: '{}'", type, quote);
+                    continue;
+                }
+                log.info("{} reviewer: moved weakness {} -> {} (quote found there)", type, ref, elsewhere);
+                ref = elsewhere;
+            }
+
             String id = "w-" + type.name().toLowerCase(Locale.ROOT) + "-" + (out.size() + 1);
             out.add(new WeaknessDto(id, w.point().strip(), severity, ref, quote));
         }
         if (dropped > 0) {
-            log.info("{} reviewer: dropped {} weaknesses without a valid sectionRef", type, dropped);
+            log.info("{} reviewer: dropped {} weaknesses (invalid sectionRef or unverifiable quote)", type, dropped);
         }
         return out;
     }

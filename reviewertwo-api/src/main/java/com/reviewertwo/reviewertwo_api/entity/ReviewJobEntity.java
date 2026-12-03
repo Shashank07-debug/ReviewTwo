@@ -1,6 +1,7 @@
 package com.reviewertwo.reviewertwo_api.entity;
 
 import com.reviewertwo.reviewertwo_api.enums.JobStatus;
+import com.reviewertwo.reviewertwo_api.enums.RelatedStatus;
 import jakarta.persistence.*;
 import java.time.Instant;
 import java.util.UUID;
@@ -34,6 +35,14 @@ public class ReviewJobEntity {
 
     @Column(name = "finished_at")
     private Instant finishedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "related_status", length = 20)
+    private RelatedStatus relatedStatus;
+
+    public RelatedStatus getRelatedStatus() {
+        return relatedStatus == null ? RelatedStatus.PENDING : relatedStatus; // rows from before this feature
+    }
 
     protected ReviewJobEntity() {}
 

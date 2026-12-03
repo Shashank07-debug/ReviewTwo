@@ -24,4 +24,23 @@ public interface ReviewRepository extends JpaRepository<ReviewEntity, UUID> {
     @Query("update ReviewEntity r set r.status = :to, r.startedAt = :now where r.id = :id and r.status = :from")
     int claim(@Param("id") UUID id, @Param("from") ReviewStatus from,
               @Param("to") ReviewStatus to, @Param("now") Instant now);
+
+    List<ReviewEntity> findByStatusAndStartedAtBefore(ReviewStatus status, Instant cutoff);
+
+    @Query("select r from ReviewEntity r, ReviewJobEntity j "
+            + "where r.jobId = j.id and r.status = :status and j.createdAt < :cutoff")
+    List<ReviewEntity> findPendingForJobsCreatedBefore(@Param("status") ReviewStatus status,
+                                                       @Param("cutoff") Instant cutoff);
+
+    /** Guarded: only expires a review that is still in the expected state. */
+    @Modifying
+    @Transactional
+    @Query("update ReviewEntity r set r.status = :to, r.error = :error, r.finishedAt = :now "
+            + "where r.id = :id and r.status = :from")
+    int expire(@Param("id") UUID id, @Param("from") ReviewStatus from, @Param("to") ReviewStatus to,
+               @Param("error") String error, @Param("now") Instant now);
+
+    @Modifying
+    @Query("delete from ReviewEntity r where r.jobId = :jobId")
+    void deleteByJobId(@Param("jobId") UUID jobId);
 }

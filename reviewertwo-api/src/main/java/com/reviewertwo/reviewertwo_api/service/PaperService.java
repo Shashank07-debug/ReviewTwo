@@ -4,15 +4,10 @@ import com.reviewertwo.reviewertwo_api.dto.response.PaperSummaryResponse;
 import com.reviewertwo.reviewertwo_api.dto.response.PaperUploadResponse;
 import com.reviewertwo.reviewertwo_api.dto.response.PassageResponse;
 import com.reviewertwo.reviewertwo_api.dto.response.SectionResponse;
-import com.reviewertwo.reviewertwo_api.entity.PaperEntity;
-import com.reviewertwo.reviewertwo_api.entity.PaperPageEntity;
-import com.reviewertwo.reviewertwo_api.entity.PaperSectionEntity;
-import com.reviewertwo.reviewertwo_api.entity.PaperVersionEntity;
+import com.reviewertwo.reviewertwo_api.entity.*;
 import com.reviewertwo.reviewertwo_api.enums.VersionStatus;
-import com.reviewertwo.reviewertwo_api.repository.PaperPageRepository;
-import com.reviewertwo.reviewertwo_api.repository.PaperRepository;
-import com.reviewertwo.reviewertwo_api.repository.PaperSectionRepository;
-import com.reviewertwo.reviewertwo_api.repository.PaperVersionRepository;
+import com.reviewertwo.reviewertwo_api.repository.*;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -41,10 +36,17 @@ public class PaperService {
     private final FileStore fileStore;
     private final PdfTextExtractor extractor;
     private final SectionDetector detector;
+    private final ReviewJobRepository jobRepo;
+    private final ReviewRepository reviewRepo;
+    private final MetaReviewRepository metaRepo;
+    private final ClaimRepository claimRepo;
+    private final RelatedPaperRepository relatedRepo;
+
+
 
     public PaperService(PaperRepository papers, PaperVersionRepository versions,
                         PaperPageRepository pageRepo, PaperSectionRepository sectionRepo,
-                        FileStore fileStore, PdfTextExtractor extractor, SectionDetector detector) {
+                        FileStore fileStore, PdfTextExtractor extractor, SectionDetector detector, ReviewJobRepository jobRepo, ReviewRepository reviewRepo, MetaReviewRepository metaRepo, ClaimRepository claimRepo, RelatedPaperRepository relatedRepo) {
         this.papers = papers;
         this.versions = versions;
         this.pageRepo = pageRepo;
@@ -52,6 +54,11 @@ public class PaperService {
         this.fileStore = fileStore;
         this.extractor = extractor;
         this.detector = detector;
+        this.jobRepo = jobRepo;
+        this.reviewRepo = reviewRepo;
+        this.metaRepo = metaRepo;
+        this.claimRepo = claimRepo;
+        this.relatedRepo = relatedRepo;
     }
 
     @Transactional
@@ -148,6 +155,7 @@ public class PaperService {
     public PassageResponse passage(UUID userId, UUID versionId, String ref) {
         requireVersion(userId, versionId);
         PaperSectionEntity s = sectionRepo.findFirstByVersionIdAndRef(versionId, ref)
+                .or(() -> sectionRepo.findFirstByVersionIdAndRef(versionId, ref + "#1")) // split sections
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Section not found"));
         return new PassageResponse(s.getRef(), s.getHeading(), s.getPageStart(), s.getText());
     }
@@ -156,6 +164,13 @@ public class PaperService {
     public void delete(UUID userId, UUID paperId) {
         PaperEntity paper = ownedPaper(userId, paperId);
         for (PaperVersionEntity v : versions.findByPaperId(paperId)) {
+            for (ReviewJobEntity job : jobRepo.findByVersionId(v.getId())) {
+                metaRepo.deleteById(job.getId());   // no-op if the job has no meta-review
+                reviewRepo.deleteByJobId(job.getId());
+                relatedRepo.deleteByJobId(job.getId());
+                claimRepo.deleteByJobId(job.getId());
+                jobRepo.delete(job);
+            }
             pageRepo.deleteByVersionId(v.getId());
             sectionRepo.deleteByVersionId(v.getId());
             if (v.getStorageKey() != null) fileStore.delete(v.getStorageKey());

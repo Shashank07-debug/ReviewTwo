@@ -74,6 +74,7 @@ public class ReviewEntity {
         this.error = message == null ? "Unknown error" : message.substring(0, Math.min(message.length(), 900));
         this.finishedAt = Instant.now();
     }
+    public void setConfidenceNote(String note) { this.confidenceNote = note; }
 
     public UUID getId() { return id; }
     public UUID getJobId() { return jobId; }

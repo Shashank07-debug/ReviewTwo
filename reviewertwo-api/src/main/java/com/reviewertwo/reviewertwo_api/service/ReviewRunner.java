@@ -17,9 +17,21 @@ public class ReviewRunner {
 
     private final ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
     private final ReviewerService reviewerService;
+    private final RelatedWorkService relatedWorkService;
 
-    public ReviewRunner(ReviewerService reviewerService) {
+    public ReviewRunner(ReviewerService reviewerService, RelatedWorkService relatedWorkService) {
         this.reviewerService = reviewerService;
+        this.relatedWorkService = relatedWorkService;
+    }
+
+    public void runRelatedAsync(UUID jobId) {
+        pool.submit(() -> {
+            try {
+                relatedWorkService.run(jobId);
+            } catch (Exception e) {
+                log.error("Related-work task crashed for {}", jobId, e);
+            }
+        });
     }
 
     public void runAsync(List<UUID> reviewIds) {
