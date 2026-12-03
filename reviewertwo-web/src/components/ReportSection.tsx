@@ -396,7 +396,7 @@ export function ReportSection({
             <JsonViewer
               data={report}
               title="Report raw JSON"
-              defaultOpen={!hasStructuredTop}
+              defaultOpen={false}
             />
           </div>
         </div>

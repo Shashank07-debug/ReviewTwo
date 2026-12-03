@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, clearToken, me, setToken } from "../api";
 import { BrandMark, IconAlert, IconArrowLeft } from "../components/Icons";
@@ -16,20 +16,16 @@ const CALLBACK_TIMEOUT_MS = 30000;
 export default function OAuthCallbackPage() {
   const navigate = useNavigate();
 
-  // Parse the fragment exactly once across React StrictMode remounts
-  const parsedRef = useRef<ReturnType<typeof parseOAuthCallbackFragment> | null>(
-    null
+  // Capture the fragment once in state initializer (safe across StrictMode remounts)
+  const [parsed] = useState(() =>
+    parseOAuthCallbackFragment(window.location.hash)
   );
-  if (parsedRef.current === null) {
-    parsedRef.current = parseOAuthCallbackFragment(window.location.hash);
-  }
-
-  const [error, setError] = useState<string | null>(parsedRef.current.errorMessage);
+  const [error, setError] = useState<string | null>(parsed.errorMessage);
   const [coldStartHint, setColdStartHint] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
-    // Always clear URL fragment before any async call
+    // Always clear URL fragment before any async work
     if (window.location.hash) {
       window.history.replaceState(
         {},
@@ -38,7 +34,7 @@ export default function OAuthCallbackPage() {
       );
     }
 
-    const token = parsedRef.current?.token ?? null;
+    const token = parsed.token;
     if (!token) {
       clearToken();
       return;
@@ -91,9 +87,9 @@ export default function OAuthCallbackPage() {
       window.clearTimeout(coldStartTimer);
       window.clearTimeout(timeoutTimer);
     };
-  }, [navigate, retryCount]);
+  }, [parsed.token, navigate, retryCount]);
 
-  const canRetry = Boolean(parsedRef.current?.token) && Boolean(error);
+  const canRetry = Boolean(parsed.token) && Boolean(error);
 
   return (
     <div className="oauth-callback-page">

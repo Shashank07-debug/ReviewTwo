@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { listPapers, startReview } from "../api";
+import { useDialogFocus } from "../hooks/useDialogFocus";
 import {
   extractPapersList,
   getErrorMessage,
@@ -28,6 +29,7 @@ export function NewReviewDialog({ open, onClose }: NewReviewDialogProps) {
   const [listError, setListError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
 
   const loadPapers = async () => {
     setLoadingList(true);
@@ -72,19 +74,18 @@ export function NewReviewDialog({ open, onClose }: NewReviewDialogProps) {
     };
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !submitting) onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, submitting, onClose]);
+  useDialogFocus({
+    open,
+    containerRef: cardRef,
+    disabled: submitting,
+    onClose,
+  });
 
   if (!open) return null;
 
   async function handleStart(e: FormEvent) {
     e.preventDefault();
+    if (submitting) return;
     if (!selectedId) {
       setSubmitError("Select a paper to review.");
       return;
@@ -120,6 +121,8 @@ export function NewReviewDialog({ open, onClose }: NewReviewDialogProps) {
       }}
     >
       <div
+        ref={cardRef}
+        tabIndex={-1}
         className="modal-card"
         role="dialog"
         aria-modal="true"

@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { pasteText } from "../api";
+import { useDialogFocus } from "../hooks/useDialogFocus";
 import { getErrorMessage } from "../utils/paperHelpers";
 import { IconEdit, IconX } from "./Icons";
 
@@ -23,15 +24,14 @@ export function PasteTextDialog({
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !loading) onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, loading, onClose]);
+  useDialogFocus({
+    open,
+    containerRef: cardRef,
+    disabled: loading,
+    onClose,
+  });
 
   if (!open) return null;
 
@@ -39,6 +39,7 @@ export function PasteTextDialog({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (loading) return;
     if (!text.trim()) {
       setError("Paste manuscript text before submitting.");
       return;
@@ -70,6 +71,8 @@ export function PasteTextDialog({
       }}
     >
       <div
+        ref={cardRef}
+        tabIndex={-1}
         className="modal-card modal-card--lg"
         role="dialog"
         aria-modal="true"

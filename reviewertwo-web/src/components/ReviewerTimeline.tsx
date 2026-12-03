@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { formatDateLabel } from "../utils/paperHelpers";
 import type { ParsedSseEvent } from "../utils/reviewHelpers";
 import type { SseConnectionState } from "../utils/reviewStatus";
@@ -11,6 +11,79 @@ interface ReviewerTimelineProps {
   rawLog: string;
   connectionState: SseConnectionState;
 }
+
+const TimelineRow = memo(function TimelineRow({
+  ev,
+  index,
+}: {
+  ev: ParsedSseEvent;
+  index: number;
+}) {
+  const lowerEv = ev.event.toLowerCase();
+  const lowerStatus = (ev.status ?? "").toLowerCase();
+  const isComplete =
+    lowerEv.includes("done") ||
+    lowerEv.includes("complete") ||
+    lowerStatus.includes("done") ||
+    lowerStatus.includes("complete");
+  const isError =
+    lowerEv.includes("error") ||
+    lowerEv.includes("fail") ||
+    lowerStatus.includes("fail");
+
+  return (
+    <li className="timeline-row">
+      <div className="timeline-row__rail" aria-hidden="true">
+        <span
+          className={`timeline-row__marker${
+            isComplete
+              ? " timeline-row__marker--success"
+              : isError
+                ? " timeline-row__marker--error"
+                : ""
+          }`}
+        >
+          {String(index + 1).padStart(2, "0")}
+        </span>
+      </div>
+
+      <div className="timeline-row__body">
+        <div className="timeline-row__head">
+          <div className="timeline-row__badges">
+            <span className="mono-tag">{ev.event}</span>
+            {ev.category && (
+              <StatusIndicator
+                label={ev.category}
+                tone={isComplete ? "success" : isError ? "error" : "accent"}
+              />
+            )}
+            {ev.reviewer && ev.reviewer !== ev.category && (
+              <span className="reviewer-chip">{ev.reviewer}</span>
+            )}
+          </div>
+
+          <div className="timeline-row__meta">
+            {ev.id && <span className="mono-meta">id:{ev.id}</span>}
+            {ev.timestamp && (
+              <span className="mono-meta tabular-nums">
+                {formatDateLabel(ev.timestamp)}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {ev.message && <p className="timeline-row__message">{ev.message}</p>}
+
+        {typeof ev.parsedData === "object" && ev.parsedData !== null ? (
+          <JsonViewer data={ev.parsedData} title="Event payload" />
+        ) : (
+          !ev.message &&
+          ev.rawData && <pre className="timeline-item__raw">{ev.rawData}</pre>
+        )}
+      </div>
+    </li>
+  );
+});
 
 export function ReviewerTimeline({
   events,
@@ -53,72 +126,9 @@ export function ReviewerTimeline({
         </div>
       ) : (
         <ol className="timeline-feed">
-          {events.map((ev, index) => {
-            const lowerEv = ev.event.toLowerCase();
-            const lowerStatus = (ev.status ?? "").toLowerCase();
-            const isComplete =
-              lowerEv.includes("done") ||
-              lowerEv.includes("complete") ||
-              lowerStatus.includes("done") ||
-              lowerStatus.includes("complete");
-            const isError =
-              lowerEv.includes("error") ||
-              lowerEv.includes("fail") ||
-              lowerStatus.includes("fail");
-
-            return (
-              <li key={ev.uid} className="timeline-row">
-                <div className="timeline-row__rail" aria-hidden="true">
-                  <span
-                    className={`timeline-row__marker${
-                      isComplete
-                        ? " timeline-row__marker--success"
-                        : isError
-                          ? " timeline-row__marker--error"
-                          : ""
-                    }`}
-                  >
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                </div>
-
-                <div className="timeline-row__body">
-                  <div className="timeline-row__head">
-                    <div className="timeline-row__badges">
-                      <span className="mono-tag">{ev.event}</span>
-                      {ev.category && (
-                        <StatusIndicator
-                          label={ev.category}
-                          tone={isComplete ? "success" : isError ? "error" : "accent"}
-                        />
-                      )}
-                      {ev.reviewer && ev.reviewer !== ev.category && (
-                        <span className="reviewer-chip">{ev.reviewer}</span>
-                      )}
-                    </div>
-
-                    <div className="timeline-row__meta">
-                      {ev.id && <span className="mono-meta">id:{ev.id}</span>}
-                      {ev.timestamp && (
-                        <span className="mono-meta tabular-nums">
-                          {formatDateLabel(ev.timestamp)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {ev.message && <p className="timeline-row__message">{ev.message}</p>}
-
-                  {typeof ev.parsedData === "object" && ev.parsedData !== null ? (
-                    <JsonViewer data={ev.parsedData} title="Event payload" />
-                  ) : (
-                    !ev.message &&
-                    ev.rawData && <pre className="timeline-item__raw">{ev.rawData}</pre>
-                  )}
-                </div>
-              </li>
-            );
-          })}
+          {events.map((ev, index) => (
+            <TimelineRow key={ev.uid} ev={ev} index={index} />
+          ))}
         </ol>
       )}
     </div>

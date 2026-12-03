@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
   BrowserRouter,
   Navigate,
@@ -9,37 +9,50 @@ import {
   useNavigate,
   useParams,
 } from "react-router-dom";
-import { clearToken, getToken, me, setToken } from "./api";
+import { clearToken, getToken, me } from "./api";
 import { AppHeader, type BreadcrumbItem } from "./components/AppHeader";
 import { AppSidebar } from "./components/AppSidebar";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { LoadingState } from "./components/LoadingState";
 import { NewReviewDialog } from "./components/NewReviewDialog";
 import { ToastProvider } from "./components/Toast";
-import { useToast } from "./utils/toastContext";
 import { UploadDialog } from "./components/UploadDialog";
-import LoginPage from "./pages/LoginPage";
-import PaperDetailPage from "./pages/PaperDetailPage";
-import PapersPage from "./pages/PapersPage";
-import ReviewPage from "./pages/ReviewPage";
-import SignupPage from "./pages/SignupPage";
-import { consumeOAuthTokenFromLocation } from "./utils/oauthHelpers";
+import { saveReturnToPath, SESSION_ACTIVE_KEY } from "./utils/oauthHelpers";
 import { getErrorMessage, pickString } from "./utils/paperHelpers";
 import type { ActiveReviewSummary, ShellContextValue } from "./utils/shellContext";
+import { useToast } from "./utils/toastContext";
+
+const LoginPage = lazy(() => import("./pages/LoginPage"));
+const SignupPage = lazy(() => import("./pages/SignupPage"));
+const OAuthCallbackPage = lazy(() => import("./pages/OAuthCallbackPage"));
+const PapersPage = lazy(() => import("./pages/PapersPage"));
+const PaperDetailPage = lazy(() => import("./pages/PaperDetailPage"));
+const ReviewPage = lazy(() => import("./pages/ReviewPage"));
 
 const LAST_JOB_KEY = "rt_last_job_id";
+
+function RouteFallback() {
+  return (
+    <div className="route-loading-wrap">
+      <LoadingState label="Loading view..." />
+    </div>
+  );
+}
+
+function RedirectToLogin({ returnPath }: { returnPath: string }) {
+  useEffect(() => {
+    saveReturnToPath(returnPath);
+  }, [returnPath]);
+
+  return <Navigate to="/login" replace />;
+}
 
 function ProtectedLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const params = useParams();
   const { pushToast } = useToast();
-  const [token, setTokenState] = useState<string | null>(() => {
-    const oauthToken = consumeOAuthTokenFromLocation();
-    if (oauthToken) {
-      setToken(oauthToken);
-      return oauthToken;
-    }
-    return getToken();
-  });
+  const token = getToken();
 
   const [user, setUser] = useState<unknown>(null);
   const [userLoading, setUserLoading] = useState(Boolean(token));
@@ -58,6 +71,8 @@ function ProtectedLayout() {
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
+    sessionStorage.setItem(SESSION_ACTIVE_KEY, "1");
+
     me()
       .then((data: unknown) => {
         if (!cancelled) {
@@ -105,14 +120,18 @@ function ProtectedLayout() {
   );
 
   if (!token) {
-    return <Navigate to="/login" replace />;
+    return (
+      <RedirectToLogin
+        returnPath={`${location.pathname}${location.search}${location.hash}`}
+      />
+    );
   }
 
   function handleLogout() {
-    clearToken();
-    setTokenState(null);
-    setActiveReviewSummaryState(null);
+    sessionStorage.removeItem(SESSION_ACTIVE_KEY);
     sessionStorage.removeItem(LAST_JOB_KEY);
+    clearToken();
+    setActiveReviewSummaryState(null);
     navigate("/login", { replace: true });
   }
 
@@ -174,7 +193,9 @@ function ProtectedLayout() {
           onOpenSidebar={() => setSidebarOpen(true)}
         />
         <main className="app-content">
-          <Outlet context={outletContext} />
+          <Suspense fallback={<RouteFallback />}>
+            <Outlet context={outletContext} />
+          </Suspense>
         </main>
       </div>
 
@@ -200,20 +221,25 @@ function ProtectedLayout() {
 
 export default function App() {
   return (
-    <ToastProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/signup" element={<SignupPage />} />
-          <Route element={<ProtectedLayout />}>
-            <Route path="/papers" element={<PapersPage />} />
-            <Route path="/papers/:paperId" element={<PaperDetailPage />} />
-            <Route path="/reviews/:jobId" element={<ReviewPage />} />
-            <Route path="/" element={<Navigate to="/papers" replace />} />
-            <Route path="*" element={<Navigate to="/papers" replace />} />
-          </Route>
-        </Routes>
-      </BrowserRouter>
-    </ToastProvider>
+    <ErrorBoundary>
+      <ToastProvider>
+        <BrowserRouter>
+          <Suspense fallback={<RouteFallback />}>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/signup" element={<SignupPage />} />
+              <Route path="/oauth2/callback" element={<OAuthCallbackPage />} />
+              <Route element={<ProtectedLayout />}>
+                <Route path="/papers" element={<PapersPage />} />
+                <Route path="/papers/:paperId" element={<PaperDetailPage />} />
+                <Route path="/reviews/:jobId" element={<ReviewPage />} />
+                <Route path="/" element={<Navigate to="/papers" replace />} />
+                <Route path="*" element={<Navigate to="/papers" replace />} />
+              </Route>
+            </Routes>
+          </Suspense>
+        </BrowserRouter>
+      </ToastProvider>
+    </ErrorBoundary>
   );
 }

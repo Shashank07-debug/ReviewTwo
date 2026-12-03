@@ -85,18 +85,16 @@ function ReviewWorkspace({ jobId }: { jobId: string }) {
             </div>
           </div>
 
-          {streamError && !lifecycle.isComplete && !lifecycle.isFailed && (
-            <ErrorState
-              message={streamError}
-              onRetry={
-                lifecycle.connectionState === "DISCONNECTED" ||
-                lifecycle.connectionState === "FAILED"
-                  ? reconnect
-                  : undefined
-              }
-              retryLabel="Reconnect stream"
-            />
-          )}
+          {streamError &&
+            !lifecycle.isComplete &&
+            !lifecycle.isFailed &&
+            lifecycle.connectionState === "DISCONNECTED" && (
+              <ErrorState
+                message={streamError}
+                onRetry={reconnect}
+                retryLabel="Reconnect stream"
+              />
+            )}
 
           <ReviewerTimeline
             events={events}

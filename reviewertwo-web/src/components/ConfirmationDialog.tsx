@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useRef } from "react";
+import { useDialogFocus } from "../hooks/useDialogFocus";
 import { IconX } from "./Icons";
 
 interface ConfirmationDialogProps {
@@ -26,16 +27,14 @@ export function ConfirmationDialog({
   onConfirm,
   onClose,
 }: ConfirmationDialogProps) {
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !loading) {
-        onClose();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, loading, onClose]);
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  useDialogFocus({
+    open,
+    containerRef: cardRef,
+    disabled: loading,
+    onClose,
+  });
 
   if (!open) return null;
 
@@ -47,6 +46,8 @@ export function ConfirmationDialog({
       }}
     >
       <div
+        ref={cardRef}
+        tabIndex={-1}
         className="modal-card modal-card--sm"
         role="dialog"
         aria-modal="true"
@@ -88,7 +89,9 @@ export function ConfirmationDialog({
           <button
             type="button"
             className={danger ? "btn btn--danger" : "btn btn--primary"}
-            onClick={onConfirm}
+            onClick={() => {
+              if (!loading) onConfirm();
+            }}
             disabled={loading}
           >
             {loading ? "Working..." : confirmLabel}

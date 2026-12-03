@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import type { ActiveReviewSummary } from "../utils/shellContext";
 import {
@@ -47,6 +48,15 @@ export function AppSidebar({
   onLogout,
 }: AppSidebarProps) {
   const location = useLocation();
+
+  useEffect(() => {
+    if (!open) return;
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [open, onClose]);
   const isPapersRoot = location.pathname === "/papers" && location.hash !== "#library";
   const isPapersLibrary = location.pathname === "/papers" && location.hash === "#library";
   const isPaperDetail = location.pathname.startsWith("/papers/");

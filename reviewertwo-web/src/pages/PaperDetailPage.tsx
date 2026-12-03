@@ -129,6 +129,7 @@ export default function PaperDetailPage() {
   }, [paperId]);
 
   async function handleStartReview() {
+    if (reviewLoading) return;
     setReviewLoading(true);
     setReviewError(null);
     try {
@@ -284,6 +285,28 @@ export default function PaperDetailPage() {
               />
             )}
 
+            {sections.length > 1 && (
+              <nav className="sections-jump-nav" aria-label="Manuscript sections">
+                {sections.map((sec, idx) => {
+                  const secTitle =
+                    pickString(sec, ["title", "heading", "name", "label"]) ??
+                    `Section ${idx + 1}`;
+                  return (
+                    <a
+                      key={`nav-${idx}`}
+                      href={`#manuscript-section-${idx}`}
+                      className="sections-jump-link"
+                    >
+                      <span className="mono-meta tabular-nums">
+                        {String(idx + 1).padStart(2, "0")}
+                      </span>
+                      <span>{secTitle}</span>
+                    </a>
+                  );
+                })}
+              </nav>
+            )}
+
             {sections.length > 0 && (
               <div className="sections-list">
                 {sections.map((sec, idx) => {
@@ -299,7 +322,11 @@ export default function PaperDetailPage() {
                     "excerpt",
                   ]);
                   return (
-                    <article key={secRef ?? idx} className="section-item">
+                    <article
+                      id={`manuscript-section-${idx}`}
+                      key={secRef ?? idx}
+                      className="section-item"
+                    >
                       <div className="section-item__head">
                         <span className="section-item__num tabular-nums">
                           {String(idx + 1).padStart(2, "0")}

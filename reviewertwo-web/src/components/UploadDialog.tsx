@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { uploadPaper } from "../api";
+import { useDialogFocus } from "../hooks/useDialogFocus";
 import { getErrorMessage } from "../utils/paperHelpers";
 import { IconFileText, IconUpload, IconX } from "./Icons";
 
@@ -21,15 +22,14 @@ export function UploadDialog({ open, onClose, onSuccess }: UploadDialogProps) {
   const [fileKey, setFileKey] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !loading) onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, loading, onClose]);
+  useDialogFocus({
+    open,
+    containerRef: cardRef,
+    disabled: loading,
+    onClose,
+  });
 
   if (!open) return null;
 
@@ -44,6 +44,7 @@ export function UploadDialog({ open, onClose, onSuccess }: UploadDialogProps) {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (loading) return;
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       setError("Paper title is required.");
@@ -86,6 +87,8 @@ export function UploadDialog({ open, onClose, onSuccess }: UploadDialogProps) {
       }}
     >
       <div
+        ref={cardRef}
+        tabIndex={-1}
         className="modal-card"
         role="dialog"
         aria-modal="true"
