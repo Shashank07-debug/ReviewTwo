@@ -1,4 +1,11 @@
-const BASE_URL: string = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "";
+const PRODUCTION_API_URL = "https://reviewertwo-api-44836213961.asia-south1.run.app";
+const RAW_API_BASE_URL = import.meta.env.VITE_API_BASE_URL as string | undefined;
+const BASE_URL: string =
+  RAW_API_BASE_URL !== undefined && RAW_API_BASE_URL.trim() !== ""
+    ? RAW_API_BASE_URL.trim().replace(/\/+$/, "")
+    : import.meta.env.PROD
+      ? PRODUCTION_API_URL
+      : "";
 const TOKEN_KEY = "rt_token";
 
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
