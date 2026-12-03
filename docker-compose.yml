@@ -5,14 +5,14 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_DB: reviewertwo
-      POSTGRES_USER: user
-      POSTGRES_PASSWORD: password
+      POSTGRES_USER: ${DB_USER:-user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-password}
     ports:
       - "5437:5432"
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U user -d reviewertwo"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-user} -d reviewertwo"]
       interval: 5s
       retries: 10
 
@@ -46,6 +46,26 @@ services:
       CLUSTER_ID: 'MkU3OEVBNTcwNTJENDM2Qk'
     volumes:
       - kafka-data:/var/lib/kafka/data
+
+  api:
+    build: ./reviewertwo-api
+    container_name: reviewertwo-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: 8080
+      DB_URL: jdbc:postgresql://postgres:5432/reviewertwo
+      REDIS_HOST: redis
+      KAFKA_BOOTSTRAP: kafka:9092
+    ports:
+      - "8077:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      kafka:
+        condition: service_started
 
 volumes:
   pgdata:

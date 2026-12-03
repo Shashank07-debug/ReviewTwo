@@ -1,0 +1,7 @@
+.env
+.git
+.idea
+target
+data
+*.md
+.env.txt
