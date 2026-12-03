@@ -1361,10 +1361,24 @@ Lovely Professional University
 - GitHub: [@Shashank07-debug](https://github.com/Shashank07-debug)
 - Project: [ReviewerTwo](https://github.com/Shashank07-debug/ReviewTwo)
 
+---
+
 <div align="center">
 
-### Made with ☕, too many PDFs, Gemini, and a healthy fear of Reviewer #2.
+### 📜 License
 
-**ReviewerTwo — Meet Reviewer #2 before the journal does.**
+**ReviewerTwo** is open-source software licensed under the [MIT License](LICENSE).
+
+Copyright © 2026 **Shashank M N**
+
+You are free to use, modify, distribute, and commercially use this software, subject to the terms of the MIT License.
+
+[View Full MIT License](LICENSE)
+
+<br/>
+
+**Made with ☕, Gemini, and a healthy fear of Reviewer #2.**
+
+*ReviewerTwo — Meet Reviewer #2 before the journal does.*
 
 </div>
