@@ -25,13 +25,14 @@ export type SseConnectionState =
   | "CLOSED"
   | "FAILED";
 
-export type ReviewerStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED";
+export type ReviewerStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED" | "TIMEOUT";
 
 export interface ReviewerProgressItem {
   category: ReviewerCategory;
   status: ReviewerStatus;
   label: string;
   detail: string | null;
+  errorNote: string | null;
   score: string | null;
   eventCount: number;
 }
@@ -42,10 +43,12 @@ export interface ReviewLifecycleState {
   connectionState: SseConnectionState;
   connectionLabel: string;
   isLiveConnected: boolean;
+  isPollingFallback: boolean;
   isComplete: boolean;
   isFailed: boolean;
   shouldCloseStream: boolean;
   completedReviewersCount: number;
+  finishedReviewersCount: number;
   totalExpectedReviewers: number;
   reviewers: ReviewerProgressItem[];
   reportStatusRaw: string | null;
@@ -60,8 +63,8 @@ const TERMINAL_DONE_TOKENS = [
   "succeeded",
 ];
 
+const TIMEOUT_TOKENS = ["timeout", "timed_out", "timed out"];
 const FAILURE_TOKENS = ["fail", "failed", "error", "errored", "aborted", "cancelled"];
-
 const RUNNING_TOKENS = [
   "start",
   "started",
@@ -72,6 +75,8 @@ const RUNNING_TOKENS = [
   "analyzing",
   "evaluating",
   "working",
+  "queued",
+  "pending",
 ];
 
 function matchesAny(text: string, tokens: string[]): boolean {
@@ -81,10 +86,11 @@ function matchesAny(text: string, tokens: string[]): boolean {
 function normalizeStatusToken(raw: string | null): ReviewerStatus | null {
   if (!raw) return null;
   const lower = raw.trim().toLowerCase();
+  if (matchesAny(lower, TIMEOUT_TOKENS)) return "TIMEOUT";
   if (matchesAny(lower, FAILURE_TOKENS)) return "FAILED";
   if (matchesAny(lower, TERMINAL_DONE_TOKENS)) return "DONE";
-  if (matchesAny(lower, RUNNING_TOKENS)) return "RUNNING";
   if (lower === "pending" || lower === "queued" || lower === "waiting") return "PENDING";
+  if (matchesAny(lower, RUNNING_TOKENS)) return "RUNNING";
   return null;
 }
 
@@ -92,7 +98,6 @@ export function isOverallTerminalEvent(ev: ParsedSseEvent): boolean {
   const eventName = ev.event.trim().toLowerCase();
   const payloadStatus = (ev.status ?? "").trim().toLowerCase();
 
-  // Reviewer-specific completion (e.g. reviewer_completed) is NOT overall job completion
   const isReviewerScoped =
     eventName.startsWith("reviewer") ||
     (Boolean(ev.category) && !eventName.includes("review_") && !eventName.includes("job_"));
@@ -154,6 +159,7 @@ function getEventReviewerStatus(ev: ParsedSseEvent): ReviewerStatus | null {
   if (statusFromField) return statusFromField;
 
   const eventLower = ev.event.trim().toLowerCase();
+  if (matchesAny(eventLower, TIMEOUT_TOKENS)) return "TIMEOUT";
   if (matchesAny(eventLower, FAILURE_TOKENS)) return "FAILED";
   if (matchesAny(eventLower, TERMINAL_DONE_TOKENS)) return "DONE";
   if (matchesAny(eventLower, RUNNING_TOKENS)) return "RUNNING";
@@ -193,6 +199,7 @@ function hasReportContent(block: Record<string, unknown>): boolean {
       pickBlockScore(block) ||
       (Array.isArray(block.strengths) && block.strengths.length > 0) ||
       (Array.isArray(block.weaknesses) && block.weaknesses.length > 0) ||
+      (Array.isArray(block.issues) && block.issues.length > 0) ||
       (Array.isArray(block.recommendations) && block.recommendations.length > 0)
   );
 }
@@ -200,51 +207,52 @@ function hasReportContent(block: Record<string, unknown>): boolean {
 function formatReviewerLabel(status: ReviewerStatus): string {
   switch (status) {
     case "DONE":
-      return "DONE";
+      return "Done";
     case "RUNNING":
-      return "RUNNING";
+      return "Reviewing";
     case "FAILED":
-      return "FAILED";
+      return "Failed";
+    case "TIMEOUT":
+      return "Timed out";
     case "PENDING":
-      return "PENDING";
+      return "Queued";
   }
 }
 
 function formatOverallLabel(status: ReviewLifecycleStatus): string {
   switch (status) {
     case "IDLE":
-      return "IDLE";
+      return "Queued";
     case "CONNECTING":
-      return "CONNECTING";
+      return "Starting";
     case "REVIEWING":
-      return "REVIEWING";
+      return "In progress";
     case "COMPLETED":
-      return "COMPLETED";
+      return "Completed";
     case "FAILED":
-      return "FAILED";
+      return "Failed";
     case "CONNECTION_LOST":
-      return "CONNECTION LOST";
+      return "Reconnecting";
   }
 }
 
-function formatConnectionLabel(state: SseConnectionState): string {
+function formatConnectionLabel(state: SseConnectionState, isPollingFallback: boolean): string {
+  if (isPollingFallback) return "Reconnecting";
   switch (state) {
-    case "IDLE":
-      return "Idle";
-    case "CONNECTING":
-      return "Connecting";
     case "CONNECTED":
-      return "Connected";
     case "RECEIVING_EVENTS":
-      return "Streaming events";
+      return "Live";
     case "RECONNECTING":
-      return "Reconnecting";
     case "DISCONNECTED":
-      return "Disconnected";
+      return "Reconnecting";
     case "CLOSED":
-      return "Stream closed";
+      return "Complete";
     case "FAILED":
-      return "Connection lost";
+      return "Reconnecting";
+    case "CONNECTING":
+    case "IDLE":
+    default:
+      return "Live";
   }
 }
 
@@ -252,6 +260,7 @@ export interface DeriveLifecycleInput {
   events: ParsedSseEvent[];
   report: unknown;
   connectionState: SseConnectionState;
+  isPollingFallback?: boolean;
   reportError?: string | null;
 }
 
@@ -259,6 +268,7 @@ export function deriveReviewLifecycle({
   events,
   report,
   connectionState,
+  isPollingFallback = false,
 }: DeriveLifecycleInput): ReviewLifecycleState {
   const reportObj = isRecord(report) ? report : null;
   const reportStatusRaw = reportObj
@@ -291,8 +301,11 @@ export function deriveReviewLifecycle({
 
     let reportBlockStatus: ReviewerStatus | null = null;
     let score: string | null = null;
+    let errorNote: string | null = null;
+
     if (matchingBlock) {
       score = pickBlockScore(matchingBlock);
+      errorNote = pickString(matchingBlock, ["error", "errorMessage", "failureReason", "detail"]);
       const explicitBlockStatus = normalizeStatusToken(
         pickString(matchingBlock, ["status", "state"])
       );
@@ -301,7 +314,6 @@ export function deriveReviewLifecycle({
       } else if (reportNormalized === "DONE" && hasReportContent(matchingBlock)) {
         reportBlockStatus = "DONE";
       } else if (hasReportContent(matchingBlock) && !eventStatus) {
-        // Authoritative structured block exists in report without pending marker
         reportBlockStatus = "DONE";
       }
       if (!detail) {
@@ -309,14 +321,12 @@ export function deriveReviewLifecycle({
       }
     }
 
-    // Precedence between event state and report snapshot:
-    // - FAILED in either source surfaces FAILED.
-    // - DONE from live SSE event is preserved even if an older report snapshot still says RUNNING.
-    // - DONE from report (e.g. after page refresh when events are empty) establishes DONE.
     let finalStatus: ReviewerStatus = "PENDING";
-    if (eventStatus === "FAILED" || reportBlockStatus === "FAILED") {
+    if (reportBlockStatus === "TIMEOUT" || eventStatus === "TIMEOUT") {
+      finalStatus = "TIMEOUT";
+    } else if (reportBlockStatus === "FAILED" || eventStatus === "FAILED") {
       finalStatus = "FAILED";
-    } else if (eventStatus === "DONE" || reportBlockStatus === "DONE") {
+    } else if (reportBlockStatus === "DONE" || eventStatus === "DONE") {
       finalStatus = "DONE";
     } else if (eventStatus === "RUNNING" || reportBlockStatus === "RUNNING") {
       finalStatus = "RUNNING";
@@ -327,45 +337,59 @@ export function deriveReviewLifecycle({
       status: finalStatus,
       label: formatReviewerLabel(finalStatus),
       detail,
+      errorNote,
       score,
       eventCount: categoryEvents.length,
     };
   });
 
   const completedReviewersCount = reviewers.filter((r) => r.status === "DONE").length;
-  const anyReviewerFailed = reviewers.some((r) => r.status === "FAILED");
+  const finishedReviewersCount = reviewers.filter(
+    (r) => r.status === "DONE" || r.status === "FAILED" || r.status === "TIMEOUT"
+  ).length;
+  const allReviewersFailed = reviewers.every(
+    (r) => r.status === "FAILED" || r.status === "TIMEOUT"
+  );
   const anyReviewerRunning = reviewers.some((r) => r.status === "RUNNING");
-  const allExpectedReviewersDone =
+  const allExpectedReviewersFinished =
     reviewers.length === REVIEWER_CATEGORIES.length &&
-    completedReviewersCount === REVIEWER_CATEGORIES.length;
+    finishedReviewersCount === REVIEWER_CATEGORIES.length;
 
   const hasTerminalCompletionEvent = events.some(isOverallTerminalEvent);
   const hasTerminalFailureEvent = events.some(isOverallFailureEvent);
 
   let overallStatus: ReviewLifecycleStatus;
 
-  if (anyReviewerFailed || hasTerminalFailureEvent || reportNormalized === "FAILED") {
+  if (
+    hasTerminalFailureEvent ||
+    reportNormalized === "FAILED" ||
+    (allExpectedReviewersFinished && allReviewersFailed)
+  ) {
     overallStatus = "FAILED";
   } else if (
     hasTerminalCompletionEvent ||
     reportNormalized === "DONE" ||
-    allExpectedReviewersDone
+    allExpectedReviewersFinished
   ) {
-    // Notice: if all 3 expected reviewers are DONE, overall becomes COMPLETED
-    // even if a stale report snapshot still says REVIEWING.
     overallStatus = "COMPLETED";
   } else if (
     anyReviewerRunning ||
-    completedReviewersCount > 0 ||
+    finishedReviewersCount > 0 ||
     reportNormalized === "RUNNING" ||
     events.length > 0
   ) {
-    if (connectionState === "FAILED" || connectionState === "DISCONNECTED") {
+    if (
+      (connectionState === "FAILED" || connectionState === "DISCONNECTED") &&
+      !isPollingFallback
+    ) {
       overallStatus = "CONNECTION_LOST";
     } else {
       overallStatus = "REVIEWING";
     }
-  } else if (connectionState === "FAILED" || connectionState === "DISCONNECTED") {
+  } else if (
+    (connectionState === "FAILED" || connectionState === "DISCONNECTED") &&
+    !isPollingFallback
+  ) {
     overallStatus = "CONNECTION_LOST";
   } else if (
     connectionState === "CONNECTING" ||
@@ -390,12 +414,14 @@ export function deriveReviewLifecycle({
     overallStatus,
     overallLabel: formatOverallLabel(overallStatus),
     connectionState,
-    connectionLabel: formatConnectionLabel(connectionState),
+    connectionLabel: formatConnectionLabel(connectionState, isPollingFallback),
     isLiveConnected,
+    isPollingFallback,
     isComplete,
     isFailed,
     shouldCloseStream: isComplete || isFailed,
     completedReviewersCount,
+    finishedReviewersCount,
     totalExpectedReviewers: REVIEWER_CATEGORIES.length,
     reviewers,
     reportStatusRaw,
@@ -426,6 +452,8 @@ export function getReviewerTone(status: ReviewerStatus): StatusTone {
       return "accent";
     case "FAILED":
       return "error";
+    case "TIMEOUT":
+      return "warning";
     case "PENDING":
       return "neutral";
   }

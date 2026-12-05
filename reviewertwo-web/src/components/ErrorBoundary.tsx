@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { clearToken } from "../api";
+import { clearToken } from "../api/client";
 import { BrandMark, IconAlert, IconRefresh } from "./Icons";
 
 interface ErrorBoundaryProps {

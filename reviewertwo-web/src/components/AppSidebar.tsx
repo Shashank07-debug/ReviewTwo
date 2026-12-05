@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { useDevMode } from "../utils/devMode";
 import type { ActiveReviewSummary } from "../utils/shellContext";
 import {
   BrandMark,
@@ -7,6 +8,7 @@ import {
   IconBookOpen,
   IconDashboard,
   IconFileText,
+  IconHome,
   IconLogOut,
   IconPlay,
   IconUpload,
@@ -48,6 +50,7 @@ export function AppSidebar({
   onLogout,
 }: AppSidebarProps) {
   const location = useLocation();
+  const [devMode, setDevMode] = useDevMode();
 
   useEffect(() => {
     if (!open) return;
@@ -57,6 +60,7 @@ export function AppSidebar({
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
   }, [open, onClose]);
+
   const isPapersRoot = location.pathname === "/papers" && location.hash !== "#library";
   const isPapersLibrary = location.pathname === "/papers" && location.hash === "#library";
   const isPaperDetail = location.pathname.startsWith("/papers/");
@@ -96,6 +100,12 @@ export function AppSidebar({
         <nav className="sidebar-nav">
           <div className="sidebar-section">
             <div className="sidebar-section__label">Workspace</div>
+            <Link to="/" className="sidebar-item" onClick={onClose}>
+              <span className="icon-box">
+                <IconHome size={16} />
+              </span>
+              <span>Home</span>
+            </Link>
             <Link
               to="/papers"
               className={`sidebar-item${isPapersRoot ? " sidebar-item--active" : ""}`}
@@ -104,7 +114,7 @@ export function AppSidebar({
               <span className="icon-box">
                 <IconDashboard size={16} />
               </span>
-              <span>Overview</span>
+              <span>Papers</span>
             </Link>
             <Link
               to="/papers#library"
@@ -114,7 +124,7 @@ export function AppSidebar({
               <span className="icon-box">
                 <IconFileText size={16} />
               </span>
-              <span>All Papers</span>
+              <span>Library</span>
             </Link>
             <button
               type="button"
@@ -156,7 +166,7 @@ export function AppSidebar({
                   <span className="icon-box">
                     <IconFileText size={16} />
                   </span>
-                  <span>Manuscript Detail</span>
+                  <span>Manuscript</span>
                 </Link>
               )}
               {lastJobId && (
@@ -196,6 +206,15 @@ export function AppSidebar({
         </nav>
 
         <div className="sidebar-footer">
+          <label className="sidebar-dev-toggle">
+            <input
+              type="checkbox"
+              checked={devMode}
+              onChange={(e) => setDevMode(e.target.checked)}
+            />
+            <span>Developer mode</span>
+          </label>
+
           <div className="user-card">
             <div className="user-avatar" aria-hidden="true">
               {userLoading ? ".." : getInitials(userName || "Researcher")}

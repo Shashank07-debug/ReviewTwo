@@ -1,4 +1,4 @@
-import type { SseEvent } from "../api";
+import type { SseEvent } from "../api/client";
 import { isRecord, pickString } from "./paperHelpers";
 
 export const REVIEWER_CATEGORIES = ["NOVELTY", "WRITING", "METHODS"] as const;

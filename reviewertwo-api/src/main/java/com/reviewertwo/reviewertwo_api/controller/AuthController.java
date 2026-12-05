@@ -3,6 +3,7 @@ package com.reviewertwo.reviewertwo_api.controller;
 import com.reviewertwo.reviewertwo_api.dto.request.LoginRequest;
 import com.reviewertwo.reviewertwo_api.dto.request.SignupRequest;
 import com.reviewertwo.reviewertwo_api.dto.response.AuthResponse;
+import com.reviewertwo.reviewertwo_api.dto.response.OtpSentResponse;
 import com.reviewertwo.reviewertwo_api.dto.response.UserProfileResponse;
 import com.reviewertwo.reviewertwo_api.service.AuthService;
 import jakarta.validation.Valid;
@@ -28,8 +29,8 @@ public class AuthController {
     }
 
     @PostMapping("/signup")
-    public ResponseEntity<AuthResponse> signup(@Valid @RequestBody SignupRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(authService.signup(request));
+    public ResponseEntity<OtpSentResponse> signup(@Valid @RequestBody SignupRequest request) {
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(authService.signup(request));
     }
 
     @PostMapping("/login")

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { listPapers, startReview } from "../api";
+import { listPapers, startReview } from "../api/client";
 import { useDialogFocus } from "../hooks/useDialogFocus";
 import {
   extractPapersList,
@@ -10,10 +10,10 @@ import {
   isRecord,
   pickString,
 } from "../utils/paperHelpers";
-import { IconPlay, IconX } from "./Icons";
-import { LoadingState } from "./LoadingState";
-import { ErrorState } from "./ErrorState";
 import { useToast } from "../utils/toastContext";
+import { ErrorState } from "./ErrorState";
+import { IconAlertCircle, IconPlay, IconX } from "./Icons";
+import { LoadingState } from "./LoadingState";
 
 interface NewReviewDialogProps {
   open: boolean;
@@ -52,6 +52,8 @@ export function NewReviewDialog({ open, onClose }: NewReviewDialogProps) {
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    setLoadingList(true);
+    setSubmitError(null);
     listPapers()
       .then((data) => {
         if (cancelled) return;
@@ -87,7 +89,7 @@ export function NewReviewDialog({ open, onClose }: NewReviewDialogProps) {
     e.preventDefault();
     if (submitting) return;
     if (!selectedId) {
-      setSubmitError("Select a paper to review.");
+      setSubmitError("Select a manuscript to review.");
       return;
     }
     setSubmitting(true);
@@ -95,15 +97,13 @@ export function NewReviewDialog({ open, onClose }: NewReviewDialogProps) {
     try {
       const res: unknown = await startReview(selectedId);
       const jobId =
-        pickString(res, ["jobId", "id", "reviewId"]) ??
+        pickString(res, ["jobId", "id", "reviewId", "reviewJobId"]) ??
         (isRecord(res) ? pickString(res.data, ["jobId", "id"]) : null);
       if (!jobId) {
-        setSubmitError(
-          `Review started, but no jobId or id was returned: ${JSON.stringify(res)}`
-        );
+        setSubmitError("Could not start the review job. Please try again.");
         return;
       }
-      pushToast("Peer review started", "success");
+      pushToast("Multi-agent peer review started", "success");
       onClose();
       navigate(`/reviews/${encodeURIComponent(jobId)}`);
     } catch (err) {
@@ -132,10 +132,10 @@ export function NewReviewDialog({ open, onClose }: NewReviewDialogProps) {
         <div className="modal-header">
           <div>
             <h2 id="new-review-dialog-title" className="modal-title">
-              Start peer review
+              Start new peer review
             </h2>
             <p className="modal-subtitle">
-              Choose an uploaded paper to initiate an automated review job
+              Launch specialist Methods, Novelty, and Writing reviewers in parallel.
             </p>
           </div>
           <button
@@ -149,69 +149,74 @@ export function NewReviewDialog({ open, onClose }: NewReviewDialogProps) {
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleStart(e)}>
-          <div className="modal-body stack-md">
-            {loadingList && <LoadingState label="Loading papers..." />}
-            {listError && <ErrorState message={listError} onRetry={() => void loadPapers()} />}
+        {loadingList && <LoadingState label="Loading manuscripts..." />}
 
-            {!loadingList && !listError && papers.length === 0 && (
-              <p className="muted-text">
-                No papers available yet. Upload a PDF manuscript first.
-              </p>
-            )}
+        {!loadingList && listError && (
+          <ErrorState message={listError} onRetry={() => void loadPapers()} />
+        )}
 
-            {!loadingList && papers.length > 0 && (
-              <div className="field">
-                <label className="field-label" htmlFor="review-paper-select">
-                  Select manuscript
-                </label>
-                <select
-                  id="review-paper-select"
-                  className="select"
-                  value={selectedId}
-                  onChange={(e) => setSelectedId(e.target.value)}
-                  disabled={submitting}
-                >
-                  {papers.map((p, idx) => {
-                    const id = getPaperId(p);
-                    const title = getPaperTitle(p);
-                    return (
-                      <option key={id || idx} value={id}>
-                        {title} ({id})
-                      </option>
-                    );
-                  })}
-                </select>
+        {!loadingList && !listError && papers.length === 0 && (
+          <p className="empty-inline-note">
+            No manuscripts uploaded yet. Upload a PDF before starting a review.
+          </p>
+        )}
+
+        {!loadingList && !listError && papers.length > 0 && (
+          <form className="stack-md" onSubmit={handleStart}>
+            <div className="form-field">
+              <label className="form-label" htmlFor="review-paper-select">
+                Select manuscript
+              </label>
+              <select
+                id="review-paper-select"
+                className="select"
+                value={selectedId}
+                disabled={submitting}
+                onChange={(e) => {
+                  setSelectedId(e.target.value);
+                  setSubmitError(null);
+                }}
+              >
+                {papers.map((paper, idx) => {
+                  const id = getPaperId(paper);
+                  const title = getPaperTitle(paper);
+                  if (!id) return null;
+                  return (
+                    <option key={id || idx} value={id}>
+                      {title}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            {submitError && (
+              <div className="inline-alert inline-alert--error" role="alert">
+                <IconAlertCircle size={16} />
+                <span>{submitError}</span>
               </div>
             )}
 
-            {submitting && <p className="status-text">Loading...</p>}
-            {submitError && (
-              <p className="inline-error" role="alert">
-                {submitError}
-              </p>
-            )}
-          </div>
-
-          <div className="modal-footer">
-            <button
-              type="button"
-              className="btn btn--secondary"
-              onClick={onClose}
-              disabled={submitting}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn--primary"
-              disabled={submitting || loadingList || !selectedId}
-            >
-              <IconPlay size={14} />
-              <span>{submitting ? "Starting..." : "Start review"}</span>
-            </button>
-          </div>
-        </form>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn--secondary"
+                onClick={onClose}
+                disabled={submitting}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn--primary"
+                disabled={submitting || !selectedId}
+              >
+                <IconPlay size={14} />
+                <span>{submitting ? "Starting review..." : "Start review"}</span>
+              </button>
+            </div>
+          </form>
+        )}
       </div>
     </div>
   );

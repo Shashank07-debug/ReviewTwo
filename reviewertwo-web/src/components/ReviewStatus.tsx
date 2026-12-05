@@ -2,7 +2,6 @@ import {
   getOverallTone,
   getReviewerTone,
   type ReviewLifecycleState,
-  type SseConnectionState,
 } from "../utils/reviewStatus";
 import { IconRefresh } from "./Icons";
 import { StatusIndicator, type StatusTone } from "./StatusIndicator";
@@ -15,57 +14,46 @@ interface ReviewStatusProps {
   onReconnect: () => void;
 }
 
-function getConnectionTone(state: SseConnectionState): StatusTone {
-  switch (state) {
-    case "CONNECTED":
-    case "RECEIVING_EVENTS":
-      return "accent";
-    case "RECONNECTING":
-      return "warning";
-    case "DISCONNECTED":
-    case "FAILED":
-      return "error";
-    case "CLOSED":
-      return "success";
-    case "CONNECTING":
-    case "IDLE":
-      return "neutral";
+function getLiveTone(lifecycle: ReviewLifecycleState): StatusTone {
+  if (lifecycle.isComplete) return "success";
+  if (lifecycle.isFailed) return "error";
+  if (lifecycle.isPollingFallback || lifecycle.connectionState === "RECONNECTING") {
+    return "warning";
   }
+  return "accent";
 }
 
 export function ReviewStatus({
-  jobId,
   lifecycle,
-  retryAttempt,
-  maxRetries,
   onReconnect,
 }: ReviewStatusProps) {
   const showReconnect =
     !lifecycle.isComplete &&
     !lifecycle.isFailed &&
     (lifecycle.connectionState === "DISCONNECTED" ||
-      lifecycle.connectionState === "FAILED");
-
-  const connectionDisplay =
-    lifecycle.connectionState === "RECONNECTING"
-      ? `${lifecycle.connectionLabel} (${retryAttempt}/${maxRetries})`
-      : lifecycle.connectionLabel;
+      lifecycle.connectionState === "FAILED" ||
+      lifecycle.isPollingFallback);
 
   return (
     <section className="surface-card">
       <div className="review-header">
         <div className="review-header__top">
           <div className="review-header__badges">
-            <span className="mono-tag">job: {jobId}</span>
             <StatusIndicator
               label={lifecycle.overallLabel}
               tone={getOverallTone(lifecycle.overallStatus)}
             />
-            <StatusIndicator
-              label={`SSE: ${connectionDisplay}`}
-              tone={getConnectionTone(lifecycle.connectionState)}
-              live={lifecycle.isLiveConnected}
-            />
+            {!lifecycle.isComplete && !lifecycle.isFailed && (
+              <StatusIndicator
+                label={lifecycle.connectionLabel}
+                tone={getLiveTone(lifecycle)}
+                live={lifecycle.isLiveConnected}
+              />
+            )}
+            <span className="pill pill--neutral tabular-nums">
+              {lifecycle.completedReviewersCount} / {lifecycle.totalExpectedReviewers}{" "}
+              reviewers done
+            </span>
           </div>
 
           {showReconnect && (
@@ -75,19 +63,19 @@ export function ReviewStatus({
               onClick={onReconnect}
             >
               <IconRefresh size={14} />
-              <span>Reconnect stream</span>
+              <span>Reconnect live updates</span>
             </button>
           )}
         </div>
 
-        <h1 className="page-heading">Peer review workspace</h1>
+        <h1 className="page-heading">Peer review report</h1>
         <p className="page-subtitle">
-          Synchronized reviewer progress, live SSE activity, passage-grounded
-          findings, and related literature.
+          Methods, Novelty, and Writing reviewers run in parallel with direct links to cited
+          manuscript passages.
         </p>
       </div>
 
-      <div className="reviewer-tracks-grid" aria-label="Reviewer category progress">
+      <div className="reviewer-tracks-grid" aria-label="Reviewer progress">
         {lifecycle.reviewers.map((track) => (
           <div key={track.category} className="reviewer-track-card">
             <div className="reviewer-track-card__top">
@@ -99,22 +87,25 @@ export function ReviewStatus({
               />
             </div>
 
-            <div className="reviewer-track-card__meta">
-              {track.detail ? (
-                <span className="reviewer-track-card__detail">{track.detail}</span>
-              ) : (
-                <span className="muted-text">Awaiting reviewer activity</span>
-              )}
-            </div>
+            {track.score !== null && (
+              <div className="reviewer-track-card__score tabular-nums">
+                Score: <strong>{track.score}</strong>
+              </div>
+            )}
 
-            <div className="reviewer-track-card__foot">
-              <span className="mono-meta tabular-nums">
-                {track.eventCount} {track.eventCount === 1 ? "event" : "events"}
-              </span>
-              {track.score !== null && (
-                <span className="mono-meta tabular-nums">score: {track.score}</span>
-              )}
-            </div>
+            <p className="reviewer-track-card__detail">
+              {track.errorNote ??
+                track.detail ??
+                (track.status === "PENDING"
+                  ? "Queued to start"
+                  : track.status === "RUNNING"
+                    ? "Reviewing manuscript..."
+                    : track.status === "TIMEOUT"
+                      ? "Reviewer timed out."
+                      : track.status === "FAILED"
+                        ? "Reviewer could not complete."
+                        : "Assessment ready.")}
+            </p>
           </div>
         ))}
       </div>

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { getPassage } from "../api";
+import { getPassage } from "../api/client";
+import { useDevMode } from "../utils/devMode";
 import { getErrorMessage, isRecord, pickString } from "../utils/paperHelpers";
 import { IconBookOpen, IconChevronDown, IconChevronRight } from "./Icons";
 import { ErrorState } from "./ErrorState";
@@ -12,6 +13,7 @@ interface PassageViewerProps {
 }
 
 export function PassageViewer({ versionId, passageRef }: PassageViewerProps) {
+  const [devMode] = useDevMode();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +48,7 @@ export function PassageViewer({ versionId, passageRef }: PassageViewerProps) {
       : pickString(data, ["text", "content", "passage", "excerpt", "body"]);
 
   const sectionName = isRecord(data)
-    ? pickString(data, ["sectionTitle", "section", "heading"])
+    ? pickString(data, ["sectionTitle", "section", "heading", "title"])
     : null;
 
   return (
@@ -67,12 +69,11 @@ export function PassageViewer({ versionId, passageRef }: PassageViewerProps) {
       {open && (
         <div className="passage-panel">
           <div className="passage-panel__meta">
-            <span className="mono-tag">ref: {passageRef}</span>
-            <span className="mono-meta">version: {versionId}</span>
+            <span className="mono-tag">{passageRef}</span>
             {sectionName && <span className="muted-text">{sectionName}</span>}
           </div>
 
-          {loading && <LoadingState label="Loading..." />}
+          {loading && <LoadingState label="Loading passage..." />}
           {error && (
             <ErrorState message={error} onRetry={() => void fetchPassage()} />
           )}
@@ -81,8 +82,12 @@ export function PassageViewer({ versionId, passageRef }: PassageViewerProps) {
             <div className="passage-panel__body">
               {passageText ? (
                 <blockquote className="passage-quote">{passageText}</blockquote>
-              ) : null}
-              <JsonViewer data={data} title="Passage JSON" defaultOpen={!passageText} />
+              ) : (
+                <p className="muted-text">No text snippet returned for this reference.</p>
+              )}
+              {devMode && (
+                <JsonViewer data={data} title="Passage JSON" defaultOpen={!passageText} />
+              )}
             </div>
           )}
         </div>

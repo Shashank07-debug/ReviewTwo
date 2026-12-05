@@ -1,4 +1,4 @@
-import { ApiError } from "../api";
+import { ApiError, mapApiErrorMessage } from "../api/client";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -16,27 +16,15 @@ export function pickString(obj: unknown, keys: string[]): string | null {
 
 export function getErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.status === 0) {
-      return err.message;
-    }
-    if (err.status >= 502 && err.status <= 504) {
-      return import.meta.env.PROD
-        ? `HTTP ${err.status}: Backend API is temporarily unreachable.`
-        : `HTTP ${err.status}: Cannot reach backend API on port 8077. Verify the backend server is running.`;
-    }
-    if (isRecord(err.body)) {
-      const bodyMsg = pickString(err.body, ["message", "error", "detail", "title"]);
-      if (bodyMsg) {
-        return err.status > 0 ? `HTTP ${err.status}: ${bodyMsg}` : bodyMsg;
-      }
-    }
-    if (typeof err.body === "string" && err.body.includes("ECONNREFUSED")) {
-      return `HTTP ${err.status}: Connection refused by backend API on port 8077.`;
-    }
-    return err.status > 0 ? `HTTP ${err.status}: ${err.message}` : err.message;
+    return err.message || mapApiErrorMessage(err.status, err.body, err.code);
   }
-  if (err instanceof Error) return err.message;
-  return "Request failed";
+  if (err instanceof Error) {
+    const msg = err.message.trim();
+    if (msg && !/^HTTP\s+\d{3}\b/i.test(msg) && !/^Request failed/i.test(msg)) {
+      return msg;
+    }
+  }
+  return "Something went wrong. Please try again.";
 }
 
 export function extractPapersList(data: unknown): Record<string, unknown>[] {

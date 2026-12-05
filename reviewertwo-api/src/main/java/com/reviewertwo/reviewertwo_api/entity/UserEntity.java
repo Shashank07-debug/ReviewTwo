@@ -34,6 +34,10 @@ public class UserEntity {
     @Column(name = "provider_id")
     private String providerId;
 
+    // default true: accounts that already exist count as verified
+    @Column(name = "email_verified", nullable = false, columnDefinition = "boolean default true")
+    private boolean emailVerified;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -48,6 +52,7 @@ public class UserEntity {
         this.passwordHash = passwordHash;
         this.provider = provider;
         this.providerId = providerId;
+        this.emailVerified = provider != AuthProvider.LOCAL; // OAuth emails are verified by the provider
         this.createdAt = Instant.now();
     }
 
@@ -59,31 +64,30 @@ public class UserEntity {
         return new UserEntity(name, email, null, provider, providerId);
     }
 
-    public UUID getId() {
-        return id;
+    public void markEmailVerified() {
+        this.emailVerified = true;
     }
 
-    public String getName() {
-        return name;
+    /** Abandoned signup being retried: replace the unverified credentials. */
+    public void resetUnverifiedLocal(String name, String passwordHash) {
+        this.name = name;
+        this.passwordHash = passwordHash;
     }
 
-    public String getEmail() {
-        return email;
+    /** A provider that verified this email takes over an unverified local signup, dropping its password. */
+    public void claimByVerifiedProvider(AuthProvider provider, String providerId) {
+        this.passwordHash = null;
+        this.provider = provider;
+        this.providerId = providerId;
+        this.emailVerified = true;
     }
 
-    public String getPasswordHash() {
-        return passwordHash;
-    }
-
-    public AuthProvider getProvider() {
-        return provider;
-    }
-
-    public String getProviderId() {
-        return providerId;
-    }
-
-    public Instant getCreatedAt() {
-        return createdAt;
-    }
+    public UUID getId() { return id; }
+    public String getName() { return name; }
+    public String getEmail() { return email; }
+    public String getPasswordHash() { return passwordHash; }
+    public AuthProvider getProvider() { return provider; }
+    public String getProviderId() { return providerId; }
+    public boolean isEmailVerified() { return emailVerified; }
+    public Instant getCreatedAt() { return createdAt; }
 }

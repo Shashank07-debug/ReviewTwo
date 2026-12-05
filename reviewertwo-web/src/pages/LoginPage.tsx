@@ -1,182 +1,298 @@
 import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { getToken, login } from "../api";
+import { ApiError, login, normalizeEmail, requestOtp } from "../api/client";
 import { GoogleAuthButton } from "../components/GoogleAuthButton";
-import { BrandMark, IconEye, IconEyeOff } from "../components/Icons";
-import { StatusIndicator } from "../components/StatusIndicator";
+import {
+  BrandMark,
+  IconAlertCircle,
+  IconEye,
+  IconEyeOff,
+  IconMail,
+} from "../components/Icons";
 import {
   consumeAuthNotice,
   consumeReturnToPath,
   parseOAuthErrorFromSearch,
+  saveVerifyState,
   SESSION_ACTIVE_KEY,
 } from "../utils/oauthHelpers";
 import { getErrorMessage } from "../utils/paperHelpers";
+import { useToast } from "../utils/toastContext";
+
+interface LoginLocationState {
+  email?: string;
+}
 
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [email, setEmail] = useState("");
+  const { pushToast } = useToast();
+
+  const stateEmail =
+    (location.state as LoginLocationState | null)?.email ?? "";
+
+  const [email, setEmail] = useState(stateEmail);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(
-    () => parseOAuthErrorFromSearch(location.search) ?? consumeAuthNotice()
-  );
+
+  const [submitting, setSubmitting] = useState(false);
+  const [requestingCode, setRequestingCode] = useState(false);
+  const [error, setError] = useState<string | null>(() => {
+    const oauthErr = parseOAuthErrorFromSearch(window.location.search);
+    if (oauthErr) return oauthErr;
+    return consumeAuthNotice();
+  });
+  const [offerSignupEmail, setOfferSignupEmail] = useState<string | null>(null);
+  const [highlightGoogle, setHighlightGoogle] = useState(false);
+
+  function validateEmailField(): string | null {
+    const normalized = normalizeEmail(email);
+    if (!normalized) {
+      return "Enter your email address.";
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+      return "Enter a valid email address.";
+    }
+    return null;
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (loading) return;
     setError(null);
-    setLoading(true);
+    setOfferSignupEmail(null);
+    setHighlightGoogle(false);
+
+    const emailErr = validateEmailField();
+    if (emailErr) {
+      setError(emailErr);
+      return;
+    }
+    if (!password) {
+      setError("Enter your password, or choose Email me a code instead.");
+      return;
+    }
+
+    const cleanEmail = normalizeEmail(email);
+    setSubmitting(true);
     try {
-      await login(email.trim(), password);
-      if (!getToken()) {
-        setError("Login succeeded, but no auth token was found in the response.");
-        return;
+      await login(cleanEmail, password);
+      try {
+        sessionStorage.setItem(SESSION_ACTIVE_KEY, "1");
+      } catch {
+        /* ignore */
       }
-      sessionStorage.setItem(SESSION_ACTIVE_KEY, "1");
       navigate(consumeReturnToPath(), { replace: true });
     } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.code === "EMAIL_NOT_VERIFIED") {
+          saveVerifyState(cleanEmail);
+          pushToast("Please verify your email to finish signing in.", "info");
+          navigate("/verify", {
+            state: { email: cleanEmail, flow: "unverified" },
+          });
+          return;
+        }
+        if (err.code === "USER_NOT_FOUND") {
+          setOfferSignupEmail(cleanEmail);
+        }
+        if (err.code === "USE_GOOGLE_LOGIN") {
+          setHighlightGoogle(true);
+        }
+      }
       setError(getErrorMessage(err));
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   }
 
+  async function handleEmailCodeLogin() {
+    setError(null);
+    setOfferSignupEmail(null);
+    setHighlightGoogle(false);
+
+    const emailErr = validateEmailField();
+    if (emailErr) {
+      setError(emailErr);
+      return;
+    }
+
+    const cleanEmail = normalizeEmail(email);
+    setRequestingCode(true);
+    try {
+      const res = await requestOtp(cleanEmail);
+      saveVerifyState(cleanEmail, {
+        expiresInSeconds: res?.expiresInSeconds,
+        resendAfterSeconds: res?.resendAfterSeconds,
+      });
+      pushToast(`Sign-in code sent to ${cleanEmail}`, "success");
+      navigate("/verify", {
+        state: {
+          email: cleanEmail,
+          expiresInSeconds: res?.expiresInSeconds,
+          resendAfterSeconds: res?.resendAfterSeconds,
+          flow: "login",
+        },
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "USER_NOT_FOUND") {
+        setOfferSignupEmail(cleanEmail);
+      } else if (err instanceof ApiError && err.code === "USE_GOOGLE_LOGIN") {
+        setHighlightGoogle(true);
+      }
+      setError(getErrorMessage(err));
+    } finally {
+      setRequestingCode(false);
+    }
+  }
+
+  const busy = submitting || requestingCode;
+
   return (
-    <div className="auth-layout">
-      <section className="auth-editorial" aria-label="About ReviewerTwo">
-        <div className="auth-brand">
-          <BrandMark size={24} />
-          <span className="brand-wordmark">ReviewerTwo</span>
-        </div>
+    <div className="auth-split-shell">
+      <div className="auth-brand-panel">
+        <div className="auth-brand-panel__inner">
+          <Link to="/" className="brand-link brand-link--light">
+            <BrandMark size={26} />
+            <span className="brand-wordmark">ReviewerTwo</span>
+          </Link>
 
-        <div className="auth-editorial__body">
-          <h1 className="auth-headline">
-            Simulated peer review grounded in your manuscript
-          </h1>
-          <p className="auth-subcopy">
-            Upload PDF manuscripts or submit draft text, stream multi-perspective
-            reviewer progress in real time, and inspect passage-level critique
-            before formal submission.
-          </p>
-
-          <div className="specimen-card" aria-hidden="true">
-            <div className="specimen-card__head">
-              <span className="mono-tag">REVIEW SPECIMEN</span>
-              <StatusIndicator label="3 perspectives" tone="accent" />
-            </div>
-            <div className="specimen-tracks">
-              <div className="specimen-track">
-                <span className="specimen-track__name">NOVELTY</span>
-                <span className="specimen-track__note">
-                  Contribution framing and differentiation against prior work
-                </span>
-              </div>
-              <div className="specimen-track">
-                <span className="specimen-track__name">WRITING</span>
-                <span className="specimen-track__note">
-                  Section flow, clarity, and claim precision
-                </span>
-              </div>
-              <div className="specimen-track">
-                <span className="specimen-track__name">METHODS</span>
-                <span className="specimen-track__note">
-                  Experimental controls, baselines, and reproducibility
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <p className="auth-footnote">
-          Academic manuscript evaluation workspace
-        </p>
-      </section>
-
-      <section className="auth-form-panel">
-        <div className="auth-card">
-          <div className="auth-card__header">
-            <h2 className="auth-card__title">Sign in</h2>
-            <p className="auth-card__desc">
-              Enter your account credentials to open your research library
+          <div className="auth-hero-copy">
+            <span className="landing-eyebrow landing-eyebrow--light">
+              Pre-Submission Workspace
+            </span>
+            <h1 className="auth-hero-copy__title">
+              Peer review before the real reviewers see it.
+            </h1>
+            <p className="auth-hero-copy__subtitle">
+              Sign in to access your manuscripts, three-perspective evaluations, passage
+              citations, and Semantic Scholar comparisons.
             </p>
           </div>
+        </div>
+      </div>
 
-          <form onSubmit={(e) => void handleSubmit(e)} className="stack-md">
-            <div className="field">
-              <label className="field-label" htmlFor="login-email">
-                Email address
-              </label>
-              <input
-                id="login-email"
-                className="input"
-                type="email"
-                autoComplete="email"
-                placeholder="researcher@university.edu"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                disabled={loading}
-              />
-            </div>
-
-            <div className="field">
-              <label className="field-label" htmlFor="login-password">
-                Password
-              </label>
-              <div className="password-wrap">
-                <input
-                  id="login-password"
-                  className="input password-wrap__input"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  disabled={loading}
-                />
-                <button
-                  type="button"
-                  className="password-toggle"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                >
-                  {showPassword ? <IconEyeOff size={16} /> : <IconEye size={16} />}
-                </button>
-              </div>
-            </div>
-
-            {loading && <p className="status-text">Signing in...</p>}
-            {error && (
-              <p className="inline-error" role="alert">
-                {error}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              className="btn btn--primary btn--full"
-              disabled={loading}
-            >
-              {loading ? "Signing in..." : "Sign in"}
-            </button>
-          </form>
-
-          <div className="auth-divider" role="separator">
-            <span>OR</span>
+      <div className="auth-form-panel">
+        <div className="auth-form-container">
+          <div className="auth-mobile-brand">
+            <Link to="/" className="brand-link">
+              <BrandMark size={24} />
+              <span className="brand-wordmark">ReviewerTwo</span>
+            </Link>
           </div>
 
-          <GoogleAuthButton
-            disabled={loading}
-            onError={(msg) => setError(msg)}
-          />
+          <div className="auth-card">
+            <header className="auth-card__header">
+              <h2 className="auth-card__title">Sign in</h2>
+              <p className="auth-card__subtitle">
+                Enter your workspace credentials or request a one-time email code.
+              </p>
+            </header>
 
-          <p className="auth-switch">
-            New to ReviewerTwo? <Link to="/signup">Create an account</Link>
-          </p>
+            <div className={highlightGoogle ? "google-focus-ring" : undefined}>
+              <GoogleAuthButton disabled={busy} onError={setError} />
+            </div>
+
+            <div className="auth-divider" aria-hidden="true">
+              <span>or</span>
+            </div>
+
+            <form className="stack-md" onSubmit={handleSubmit} noValidate>
+              <div className="form-field">
+                <label className="form-label" htmlFor="login-email">
+                  Email address
+                </label>
+                <input
+                  id="login-email"
+                  name="email"
+                  type="email"
+                  className="input"
+                  autoComplete="email"
+                  placeholder="researcher@university.edu"
+                  value={email}
+                  disabled={busy}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-field">
+                <label className="form-label" htmlFor="login-password">
+                  Password
+                </label>
+                <div className="password-input-wrap">
+                  <input
+                    id="login-password"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    className="input input--with-toggle"
+                    autoComplete="current-password"
+                    placeholder="Enter your password"
+                    value={password}
+                    disabled={busy}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle-btn"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                  >
+                    {showPassword ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                  </button>
+                </div>
+              </div>
+
+              {error && (
+                <div className="inline-alert inline-alert--error" role="alert">
+                  <IconAlertCircle size={16} />
+                  <div className="inline-alert__content">
+                    <span>{error}</span>
+                    {offerSignupEmail && (
+                      <div className="inline-alert__actions">
+                        <Link
+                          to="/signup"
+                          state={{ email: offerSignupEmail }}
+                          className="btn btn--secondary btn--sm"
+                        >
+                          Create account with {offerSignupEmail}
+                        </Link>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="btn btn--primary btn--full"
+                disabled={busy}
+              >
+                {submitting ? "Signing in..." : "Sign in"}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn--secondary btn--full"
+                disabled={busy}
+                onClick={() => void handleEmailCodeLogin()}
+              >
+                <IconMail size={16} />
+                <span>
+                  {requestingCode ? "Sending code..." : "Email me a code instead"}
+                </span>
+              </button>
+            </form>
+
+            <div className="auth-card__footer">
+              <span>New to ReviewerTwo?</span>{" "}
+              <Link to="/signup" className="auth-inline-link">
+                Create an account
+              </Link>
+            </div>
+          </div>
         </div>
-      </section>
+      </div>
     </div>
   );
 }

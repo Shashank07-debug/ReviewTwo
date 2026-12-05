@@ -1,9 +1,10 @@
 import { useRef, useState, type FormEvent } from "react";
-import { pasteText } from "../api";
+import { pasteText } from "../api/client";
 import { useDialogFocus } from "../hooks/useDialogFocus";
 import { getErrorMessage } from "../utils/paperHelpers";
-import { IconEdit, IconX } from "./Icons";
+import { IconAlertCircle, IconEdit, IconX } from "./Icons";
 
+const MIN_TEXT_LENGTH = 500;
 const MAX_TEXT_LENGTH = 250000;
 
 interface PasteTextDialogProps {
@@ -35,16 +36,22 @@ export function PasteTextDialog({
 
   if (!open) return null;
 
-  const remaining = MAX_TEXT_LENGTH - text.length;
+  const charCount = text.length;
+  const trimmedCount = text.trim().length;
+  const tooShort = trimmedCount > 0 && trimmedCount < MIN_TEXT_LENGTH;
+  const tooLong = charCount > MAX_TEXT_LENGTH;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (loading) return;
-    if (!text.trim()) {
-      setError("Paste manuscript text before submitting.");
+
+    if (trimmedCount < MIN_TEXT_LENGTH) {
+      setError(
+        `Paste at least ${MIN_TEXT_LENGTH.toLocaleString()} characters so reviewers have enough context.`
+      );
       return;
     }
-    if (text.length > MAX_TEXT_LENGTH) {
+    if (tooLong) {
       setError(`Text exceeds ${MAX_TEXT_LENGTH.toLocaleString()} characters.`);
       return;
     }
@@ -84,9 +91,7 @@ export function PasteTextDialog({
             <h2 id="paste-dialog-title" className="modal-title">
               Add pasted manuscript text
             </h2>
-            <p className="modal-subtitle">
-              {paperTitle} <span className="mono-tag">{paperId}</span>
-            </p>
+            <p className="modal-subtitle">{paperTitle}</p>
           </div>
           <button
             type="button"
@@ -99,40 +104,44 @@ export function PasteTextDialog({
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)}>
-          <div className="modal-body stack-md">
-            <div className="field">
-              <div className="row-between">
-                <label className="field-label" htmlFor="paste-manuscript-textarea">
-                  Manuscript body
-                </label>
-                <span className="mono-meta tabular-nums">
-                  {text.length.toLocaleString()} / {MAX_TEXT_LENGTH.toLocaleString()} chars (
-                  {remaining.toLocaleString()} remaining)
-                </span>
-              </div>
-              <textarea
-                id="paste-manuscript-textarea"
-                className="textarea textarea--editorial"
-                rows={14}
-                maxLength={MAX_TEXT_LENGTH}
-                placeholder="Paste abstract, sections, methodology, and results..."
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                disabled={loading}
-                required
-              />
+        <form className="stack-md" onSubmit={handleSubmit} noValidate>
+          <div className="form-field">
+            <div className="field-label-row">
+              <label className="form-label" htmlFor="paste-text-body">
+                Manuscript text
+              </label>
+              <span
+                className={`char-counter tabular-nums${
+                  tooShort || tooLong ? " char-counter--warn" : ""
+                }`}
+              >
+                {charCount.toLocaleString()} / {MAX_TEXT_LENGTH.toLocaleString()} chars (min{" "}
+                {MIN_TEXT_LENGTH})
+              </span>
             </div>
-
-            {loading && <p className="status-text">Loading...</p>}
-            {error && (
-              <p className="inline-error" role="alert">
-                {error}
-              </p>
-            )}
+            <textarea
+              id="paste-text-body"
+              className="textarea"
+              rows={11}
+              placeholder="Paste abstract, introduction, methods, results, and discussion text..."
+              value={text}
+              disabled={loading}
+              onChange={(e) => {
+                setText(e.target.value);
+                if (error) setError(null);
+              }}
+              required
+            />
           </div>
 
-          <div className="modal-footer">
+          {error && (
+            <div className="inline-alert inline-alert--error" role="alert">
+              <IconAlertCircle size={16} />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="modal-actions">
             <button
               type="button"
               className="btn btn--secondary"
@@ -144,10 +153,10 @@ export function PasteTextDialog({
             <button
               type="submit"
               className="btn btn--primary"
-              disabled={loading || !text.trim()}
+              disabled={loading || tooLong}
             >
               <IconEdit size={15} />
-              <span>{loading ? "Saving..." : "Submit text"}</span>
+              <span>{loading ? "Saving text..." : "Save & parse text"}</span>
             </button>
           </div>
         </form>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { ApiError, streamReview, type SseEvent } from "../api";
+import { ApiError, streamReview, type SseEvent } from "../api/client";
 import { getErrorMessage } from "../utils/paperHelpers";
 import { parseSseEvent, type ParsedSseEvent } from "../utils/reviewHelpers";
 import {
@@ -8,8 +8,8 @@ import {
   type SseConnectionState,
 } from "../utils/reviewStatus";
 
-export const MAX_STREAM_RETRIES = 5;
-const RETRY_DELAYS_MS = [2000, 4000, 8000, 15000, 15000];
+export const MAX_STREAM_RETRIES = 4;
+const RETRY_DELAYS_MS = [2000, 4000, 8000, 12000];
 
 interface StreamState {
   events: ParsedSseEvent[];
@@ -24,6 +24,7 @@ interface StreamState {
 type StreamAction =
   | { type: "RESET" }
   | { type: "CONNECTING" }
+  | { type: "CONNECTED" }
   | { type: "EVENT"; parsed: ParsedSseEvent; dedupKey: string; rawLine: string }
   | { type: "RECONNECTING"; error: string; retryAttempt: number }
   | { type: "DISCONNECTED"; error: string }
@@ -58,6 +59,14 @@ function streamReducer(state: StreamState, action: StreamAction): StreamState {
         ...state,
         connectionState: "CONNECTING",
         streamError: null,
+      };
+    case "CONNECTED":
+      return {
+        ...state,
+        connectionState:
+          state.events.length > 0 ? "RECEIVING_EVENTS" : "CONNECTED",
+        streamError: null,
+        retryAttempt: 0,
       };
     case "EVENT": {
       if (state.seenKeys.has(action.dedupKey)) {
@@ -107,6 +116,7 @@ function streamReducer(state: StreamState, action: StreamAction): StreamState {
 }
 
 export interface UseReviewStreamOptions {
+  onEvent?: (ev: ParsedSseEvent) => void;
   onTerminalEvent?: () => void;
   onStreamClosed?: () => void;
 }
@@ -114,13 +124,15 @@ export interface UseReviewStreamOptions {
 export function useReviewStream(jobId: string, options: UseReviewStreamOptions = {}) {
   const [state, dispatch] = useReducer(streamReducer, undefined, createInitialState);
 
+  const onEventRef = useRef(options.onEvent);
   const onTerminalRef = useRef(options.onTerminalEvent);
   const onClosedRef = useRef(options.onStreamClosed);
 
   useEffect(() => {
+    onEventRef.current = options.onEvent;
     onTerminalRef.current = options.onTerminalEvent;
     onClosedRef.current = options.onStreamClosed;
-  }, [options.onTerminalEvent, options.onStreamClosed]);
+  }, [options.onEvent, options.onTerminalEvent, options.onStreamClosed]);
 
   const activeControllerRef = useRef<AbortController | null>(null);
   const retryTimerRef = useRef<number | undefined>(undefined);
@@ -180,10 +192,6 @@ export function useReviewStream(jobId: string, options: UseReviewStreamOptions =
               lastEventIdRef.current = e.id;
             }
 
-            // Build a deterministic deduplication key:
-            // - Use server event id when supplied
-            // - Otherwise track per-attempt occurrence index of (event, data)
-            //   so legitimate repeated payloads stay intact while reconnect replays are ignored
             let dedupKey: string;
             if (e.id) {
               dedupKey = `id:${e.id}`;
@@ -198,6 +206,7 @@ export function useReviewStream(jobId: string, options: UseReviewStreamOptions =
             const rawLine = `[${e.event}]${e.id ? ` (id=${e.id})` : ""} ${e.data}`;
 
             dispatch({ type: "EVENT", parsed, dedupKey, rawLine });
+            onEventRef.current?.(parsed);
 
             if (isOverallTerminalEvent(parsed) || isOverallFailureEvent(parsed)) {
               terminalReachedRef.current = true;
@@ -207,7 +216,16 @@ export function useReviewStream(jobId: string, options: UseReviewStreamOptions =
               onTerminalRef.current?.();
             }
           },
-          { lastEventId: lastEventIdRef.current, signal: controller.signal }
+          {
+            lastEventId: lastEventIdRef.current,
+            signal: controller.signal,
+            onOpen: () => {
+              if (!stoppedRef.current && !controller.signal.aborted) {
+                retryCount = 0;
+                dispatch({ type: "CONNECTED" });
+              }
+            },
+          }
         );
 
         if (stoppedRef.current || controller.signal.aborted || terminalReachedRef.current) {
@@ -224,7 +242,6 @@ export function useReviewStream(jobId: string, options: UseReviewStreamOptions =
 
         const msg = getErrorMessage(err);
 
-        // Never retry permanent client / auth errors (400, 401, 403, 404, 422)
         if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
           stoppedRef.current = true;
           dispatch({ type: "DISCONNECTED", error: msg });
@@ -237,7 +254,7 @@ export function useReviewStream(jobId: string, options: UseReviewStreamOptions =
           return;
         }
 
-        const delayMs = RETRY_DELAYS_MS[retryCount] ?? 15000;
+        const delayMs = RETRY_DELAYS_MS[retryCount] ?? 12000;
         retryCount += 1;
         dispatch({ type: "RECONNECTING", error: msg, retryAttempt: retryCount });
 

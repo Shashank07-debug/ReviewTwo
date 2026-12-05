@@ -1,13 +1,14 @@
 import { Link } from "react-router-dom";
+import { useDevMode } from "../utils/devMode";
 import {
   formatDateLabel,
   getPaperCreatedAt,
   getPaperId,
+  getPaperReviewJobId,
   getPaperStatus,
   getPaperTitle,
-  getPaperVersionId,
 } from "../utils/paperHelpers";
-import { IconEdit, IconFileText, IconTrash } from "./Icons";
+import { IconActivity, IconEdit, IconFileText, IconTrash } from "./Icons";
 import { JsonViewer } from "./JsonViewer";
 import { StatusIndicator } from "./StatusIndicator";
 
@@ -18,14 +19,15 @@ interface PaperListProps {
 }
 
 export function PaperTable({ papers, onPasteText, onDelete }: PaperListProps) {
+  const [devMode] = useDevMode();
+
   return (
     <div className="table-wrap">
       <table className="paper-table">
         <thead>
           <tr>
             <th>Manuscript</th>
-            <th>Paper ID</th>
-            <th>Created</th>
+            <th>Uploaded</th>
             <th>Status</th>
             <th className="th-actions">Actions</th>
           </tr>
@@ -35,8 +37,8 @@ export function PaperTable({ papers, onPasteText, onDelete }: PaperListProps) {
             const id = getPaperId(paper);
             const title = getPaperTitle(paper);
             const createdAt = getPaperCreatedAt(paper);
-            const versionId = getPaperVersionId(paper);
             const status = getPaperStatus(paper);
+            const jobId = getPaperReviewJobId(paper);
             const rowKey = id || String(idx);
 
             return (
@@ -53,16 +55,13 @@ export function PaperTable({ papers, onPasteText, onDelete }: PaperListProps) {
                     ) : (
                       <span className="paper-title-text">{title}</span>
                     )}
-                    {versionId && (
-                      <span className="mono-meta">version: {versionId}</span>
+                    {devMode && (
+                      <div className="paper-cell-json">
+                        <span className="mono-meta">id: {id || "—"}</span>
+                        <JsonViewer data={paper} title="Inspect JSON" />
+                      </div>
                     )}
-                    <div className="paper-cell-json">
-                      <JsonViewer data={paper} title="Inspect JSON" />
-                    </div>
                   </div>
-                </td>
-                <td>
-                  <span className="mono-tag">{id || "—"}</span>
                 </td>
                 <td className="tabular-nums muted-cell">
                   {formatDateLabel(createdAt)}
@@ -71,7 +70,7 @@ export function PaperTable({ papers, onPasteText, onDelete }: PaperListProps) {
                   {status ? (
                     <StatusIndicator label={status} tone="accent" />
                   ) : (
-                    <span className="muted-text">—</span>
+                    <span className="muted-text">Ready</span>
                   )}
                 </td>
                 <td>
@@ -85,6 +84,15 @@ export function PaperTable({ papers, onPasteText, onDelete }: PaperListProps) {
                         <span>Open</span>
                       </Link>
                     )}
+                    {jobId && (
+                      <Link
+                        to={`/reviews/${encodeURIComponent(jobId)}`}
+                        className="btn btn--secondary btn--sm"
+                      >
+                        <IconActivity size={14} />
+                        <span>Report</span>
+                      </Link>
+                    )}
                     <button
                       type="button"
                       className="btn btn--secondary btn--sm"
@@ -92,7 +100,7 @@ export function PaperTable({ papers, onPasteText, onDelete }: PaperListProps) {
                       disabled={!id}
                     >
                       <IconEdit size={14} />
-                      <span>Add text</span>
+                      <span>Paste text</span>
                     </button>
                     <button
                       type="button"

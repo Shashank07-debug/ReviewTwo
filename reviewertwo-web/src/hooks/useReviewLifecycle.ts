@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getRelated, getReport } from "../api";
+import { getRelated, getReport } from "../api/client";
 import { getErrorMessage } from "../utils/paperHelpers";
 import { deriveReviewLifecycle } from "../utils/reviewStatus";
 import { useReviewStream } from "./useReviewStream";
+
+const POLL_INTERVAL_MS = 3000;
 
 export function useReviewLifecycle(jobId: string, onReportRefreshed?: () => void) {
   const [report, setReport] = useState<unknown>(null);
@@ -31,19 +33,23 @@ export function useReviewLifecycle(jobId: string, onReportRefreshed?: () => void
   }, []);
 
   const fetchReport = useCallback(
-    async (notify = false) => {
+    async (opts: { notify?: boolean; silent?: boolean } = {}) => {
       if (!jobId) return;
       const reqId = ++reportReqSeqRef.current;
-      setReportLoading(true);
+      if (!opts.silent) {
+        setReportLoading(true);
+      }
       setReportError(null);
       try {
         const data: unknown = await getReport(jobId);
         if (!mountedRef.current || reqId !== reportReqSeqRef.current) return;
         setReport(data);
-        if (notify) onReportRefreshedRef.current?.();
+        if (opts.notify) onReportRefreshedRef.current?.();
       } catch (err) {
         if (!mountedRef.current || reqId !== reportReqSeqRef.current) return;
-        setReportError(getErrorMessage(err));
+        if (!opts.silent) {
+          setReportError(getErrorMessage(err));
+        }
       } finally {
         if (mountedRef.current && reqId === reportReqSeqRef.current) {
           setReportLoading(false);
@@ -75,25 +81,34 @@ export function useReviewLifecycle(jobId: string, onReportRefreshed?: () => void
   const handleFinalSync = useCallback(() => {
     if (finalSyncTriggeredRef.current) return;
     finalSyncTriggeredRef.current = true;
-    void fetchReport(false);
+    void fetchReport({ silent: true });
     void fetchRelated();
   }, [fetchReport, fetchRelated]);
 
+  const handleStreamEvent = useCallback(() => {
+    // Re-fetch GET /reviews/{jobId} on every SSE event so the report stays synchronized
+    void fetchReport({ silent: true });
+  }, [fetchReport]);
+
   const stream = useReviewStream(jobId, {
+    onEvent: handleStreamEvent,
     onTerminalEvent: handleFinalSync,
-    onStreamClosed: handleFinalSync,
+    onStreamClosed: () => {
+      void fetchReport({ silent: true });
+    },
   });
 
-  // Initial load on mount / jobId change (Scenario G: page refresh restores backend state)
+  // Initial load on mount / jobId change
   useEffect(() => {
     if (!jobId) return;
     finalSyncTriggeredRef.current = false;
 
     const reportReqId = ++reportReqSeqRef.current;
+    setReportLoading(true);
+    setReportError(null);
     getReport(jobId)
       .then((data: unknown) => {
         if (!mountedRef.current || reportReqId !== reportReqSeqRef.current) return;
-        setReportError(null);
         setReport(data);
       })
       .catch((err) => {
@@ -107,10 +122,11 @@ export function useReviewLifecycle(jobId: string, onReportRefreshed?: () => void
       });
 
     const relatedReqId = ++relatedReqSeqRef.current;
+    setRelatedLoading(true);
+    setRelatedError(null);
     getRelated(jobId)
       .then((data: unknown) => {
         if (!mountedRef.current || relatedReqId !== relatedReqSeqRef.current) return;
-        setRelatedError(null);
         setRelated(data);
       })
       .catch((err) => {
@@ -124,7 +140,13 @@ export function useReviewLifecycle(jobId: string, onReportRefreshed?: () => void
       });
   }, [jobId]);
 
-  const lifecycle = useMemo(
+  const streamStoppedBeforeFinish =
+    stream.connectionState === "RECONNECTING" ||
+    stream.connectionState === "DISCONNECTED" ||
+    stream.connectionState === "CLOSED" ||
+    stream.connectionState === "FAILED";
+
+  const prePollingLifecycle = useMemo(
     () =>
       deriveReviewLifecycle({
         events: stream.events,
@@ -135,10 +157,35 @@ export function useReviewLifecycle(jobId: string, onReportRefreshed?: () => void
     [stream.events, report, stream.connectionState, reportError]
   );
 
+  const isPollingFallback =
+    !prePollingLifecycle.isComplete &&
+    !prePollingLifecycle.isFailed &&
+    streamStoppedBeforeFinish;
+
+  const lifecycle = useMemo(
+    () =>
+      deriveReviewLifecycle({
+        events: stream.events,
+        report,
+        connectionState: stream.connectionState,
+        isPollingFallback,
+        reportError,
+      }),
+    [stream.events, report, stream.connectionState, isPollingFallback, reportError]
+  );
+
   const { connectionState, stopStream } = stream;
 
-  // When all expected reviewers reach DONE (or terminal failure occurs),
-  // stop the live stream immediately and fetch the final report once.
+  // 3-second polling fallback when SSE drops/closes before job finishes
+  useEffect(() => {
+    if (!jobId || !isPollingFallback) return;
+    const timer = window.setInterval(() => {
+      void fetchReport({ silent: true });
+    }, POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [jobId, isPollingFallback, fetchReport]);
+
+  // Close stream and fetch final report + related when terminal state reached
   useEffect(() => {
     if (!lifecycle.shouldCloseStream) return;
     const timer = window.setTimeout(() => {
@@ -164,8 +211,8 @@ export function useReviewLifecycle(jobId: string, onReportRefreshed?: () => void
     report,
     reportLoading,
     reportError,
-    refreshReport: () => fetchReport(true),
-    retryReport: () => fetchReport(false),
+    refreshReport: () => fetchReport({ notify: true }),
+    retryReport: () => fetchReport({ notify: false }),
     related,
     relatedLoading,
     relatedError,

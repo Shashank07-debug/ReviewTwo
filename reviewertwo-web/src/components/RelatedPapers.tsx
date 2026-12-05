@@ -1,4 +1,5 @@
-import { pickString } from "../utils/paperHelpers";
+import { useDevMode } from "../utils/devMode";
+import { isRecord, pickString } from "../utils/paperHelpers";
 import { extractRelatedList } from "../utils/reviewHelpers";
 import { ErrorState } from "./ErrorState";
 import { IconBookOpen, IconRefresh } from "./Icons";
@@ -17,7 +18,16 @@ export function RelatedPapers({
   error,
   onRefresh,
 }: RelatedPapersProps) {
+  const [devMode] = useDevMode();
   const relatedList = extractRelatedList(related);
+  const relatedObj = isRecord(related) ? related : null;
+  const status = relatedObj
+    ? (pickString(relatedObj, ["status", "state"]) ?? "").toUpperCase()
+    : "";
+  const reason = relatedObj
+    ? pickString(relatedObj, ["reason", "message", "detail"])
+    : null;
+  const isSkipped = status === "SKIPPED";
 
   return (
     <section id="related" className="surface-card">
@@ -25,7 +35,7 @@ export function RelatedPapers({
         <div>
           <h2 className="section-heading">Related research</h2>
           <p className="section-subcopy">
-            Related literature returned for this review job
+            Related literature returned from Semantic Scholar for this manuscript.
           </p>
         </div>
         <button
@@ -35,7 +45,7 @@ export function RelatedPapers({
           disabled={loading}
         >
           <IconRefresh size={14} />
-          <span>{loading ? "Loading..." : "Refresh related"}</span>
+          <span>{loading ? "Loading..." : "Refresh"}</span>
         </button>
       </div>
 
@@ -48,27 +58,38 @@ export function RelatedPapers({
 
       {error && <ErrorState message={error} onRetry={onRefresh} />}
 
-      {!loading && !error && related === null && (
+      {!loading && !error && isSkipped && (
         <div className="empty-state empty-state--editorial">
           <div className="empty-state__icon">
             <IconBookOpen size={20} />
           </div>
-          <h3 className="empty-state__title">Related literature unavailable</h3>
+          <h3 className="empty-state__title">Semantic Scholar search skipped</h3>
           <p className="empty-state__desc">
-            No related research payload has been returned yet for this job.
+            {reason ?? "Related literature search was skipped for this job."}
           </p>
         </div>
       )}
 
-      {!loading && !error && related !== null && relatedList.length === 0 && (
+      {!loading && !error && !isSkipped && related === null && (
         <div className="empty-state empty-state--editorial">
           <div className="empty-state__icon">
             <IconBookOpen size={20} />
           </div>
-          <h3 className="empty-state__title">No related papers returned</h3>
+          <h3 className="empty-state__title">Related literature pending</h3>
           <p className="empty-state__desc">
-            The backend returned an empty related-research list for this manuscript.
-            Inspect the JSON payload below to view the raw response.
+            Literature matches appear automatically once the review finishes.
+          </p>
+        </div>
+      )}
+
+      {!loading && !error && !isSkipped && related !== null && relatedList.length === 0 && (
+        <div className="empty-state empty-state--editorial">
+          <div className="empty-state__icon">
+            <IconBookOpen size={20} />
+          </div>
+          <h3 className="empty-state__title">No closely related papers found</h3>
+          <p className="empty-state__desc">
+            Semantic Scholar did not return high-confidence literature matches for this draft.
           </p>
         </div>
       )}
@@ -78,8 +99,7 @@ export function RelatedPapers({
           {relatedList.map((item, idx) => {
             const title =
               pickString(item, ["title", "name", "paperTitle"]) ??
-              pickString(item, ["paperId", "id"]) ??
-              `Related work ${idx + 1}`;
+              `Related paper ${idx + 1}`;
             const authors = Array.isArray(item.authors)
               ? item.authors
                   .map((a) =>
@@ -91,7 +111,7 @@ export function RelatedPapers({
             const year = pickString(item, ["year", "publishedYear", "publishedAt"]);
             const venue = pickString(item, ["venue", "journal", "conference", "source"]);
             const url = pickString(item, ["url", "link", "arxivUrl", "doiUrl"]);
-            const summary = pickString(item, ["abstract", "summary", "snippet", "reason"]);
+            const summary = pickString(item, ["abstract", "summary", "snippet", "reason", "relevance"]);
             const id = pickString(item, ["id", "paperId"]);
 
             return (
@@ -99,37 +119,31 @@ export function RelatedPapers({
                 <div className="related-card__head">
                   <h3 className="related-card__title">
                     {url ? (
-                      <a href={url} target="_blank" rel="noreferrer">
+                      <a href={url} target="_blank" rel="noopener noreferrer">
                         {title}
                       </a>
                     ) : (
                       title
                     )}
                   </h3>
-                  {(venue || year || id) && (
-                    <div className="related-card__meta">
-                      {venue && <span>{venue}</span>}
-                      {year && <span className="mono-meta tabular-nums">{year}</span>}
-                      {id && <span className="mono-tag">{id}</span>}
-                    </div>
+                  {(year || venue) && (
+                    <span className="pill pill--neutral">
+                      {[venue, year].filter(Boolean).join(" · ")}
+                    </span>
                   )}
                 </div>
+
                 {authors && <p className="related-card__authors">{authors}</p>}
                 {summary && <p className="related-card__summary">{summary}</p>}
-                <JsonViewer data={item} title="Paper metadata JSON" />
               </article>
             );
           })}
         </div>
       )}
 
-      {related !== null && (
-        <div className="section-json-wrap">
-          <JsonViewer
-            data={related}
-            title="Related research raw JSON"
-            defaultOpen={false}
-          />
+      {devMode && related !== null && (
+        <div className="library-debug">
+          <JsonViewer data={related} title="Raw /related JSON" />
         </div>
       )}
     </section>

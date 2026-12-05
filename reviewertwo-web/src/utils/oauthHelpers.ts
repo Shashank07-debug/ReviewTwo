@@ -1,15 +1,24 @@
-const OAUTH_AUTHORIZATION_PATH = "/oauth2/authorization/google";
-const DEFAULT_OAUTH_BASE_URL = "https://reviewertwo-api-44836213961.asia-south1.run.app";
+import {
+  API_ORIGIN,
+  AUTH_NOTICE_KEY,
+  RETURN_TO_KEY,
+  SESSION_ACTIVE_KEY,
+} from "../api/client";
 
-export const RETURN_TO_KEY = "rt_return_to";
-export const SESSION_ACTIVE_KEY = "rt_session_active";
-export const AUTH_NOTICE_KEY = "rt_auth_notice";
+const OAUTH_AUTHORIZATION_PATH = "/oauth2/authorization/google";
+const VERIFY_EMAIL_KEY = "rt_verify_email";
+const VERIFY_TIMING_KEY = "rt_verify_timing";
+
+export { AUTH_NOTICE_KEY, RETURN_TO_KEY, SESSION_ACTIVE_KEY };
+
+export interface VerifyTimingInfo {
+  expiresInSeconds?: number;
+  resendAfterSeconds?: number;
+  issuedAt: number;
+}
 
 export function getGoogleOAuthInitiationUrl(): string {
-  const rawBase = import.meta.env.VITE_OAUTH_BASE_URL as string | undefined;
-  const base =
-    rawBase && rawBase.trim() !== "" ? rawBase.trim() : DEFAULT_OAUTH_BASE_URL;
-  return `${base.replace(/\/+$/, "")}${OAUTH_AUTHORIZATION_PATH}`;
+  return `${API_ORIGIN}${OAUTH_AUTHORIZATION_PATH}`;
 }
 
 export function mapOAuthErrorCode(code: string): string {
@@ -18,27 +27,24 @@ export function mapOAuthErrorCode(code: string): string {
     case "access_denied":
     case "cancelled":
     case "canceled":
-      return "Google sign-in was cancelled or access was denied.";
+      return "Google sign-in was cancelled. You can try again anytime.";
     case "invalid_token":
     case "expired_token":
     case "session_expired":
-      return "Your session or authentication token is invalid or expired. Please sign in again.";
+      return "Your session expired. Please sign in again.";
     case "unauthorized":
     case "invalid_session":
     case "missing_session":
-      return "Authentication could not be verified. Please sign in again.";
+      return "Please sign in to continue.";
     case "server_error":
     case "temporarily_unavailable":
-      return "Authentication service is temporarily unavailable. Please try again shortly.";
+      return "Google sign-in is temporarily unavailable. Please try again shortly.";
+    case "missing_token":
     case "oauth_failed":
     case "authentication_failed":
-      return "Google authentication failed. Please try again.";
-    case "missing_token":
-      return "No authentication token was returned from Google sign-in.";
     case "malformed_callback":
-      return "The authentication callback response was malformed. Please sign in again.";
     default:
-      return "Google authentication could not be completed. Please try again.";
+      return "Google sign-in failed. Please try again.";
   }
 }
 
@@ -84,7 +90,6 @@ export function parseOAuthCallbackFragment(hash: string): ParsedOAuthFragment {
     return { token: null, errorMessage: mapOAuthErrorCode("missing_token") };
   }
 
-  // Basic sanity check against malformed/control-character payloads
   if (/[\s\r\n]/.test(token)) {
     return { token: null, errorMessage: mapOAuthErrorCode("malformed_callback") };
   }
@@ -97,6 +102,7 @@ export function saveReturnToPath(path: string): void {
     path.startsWith("/") &&
     !path.startsWith("/login") &&
     !path.startsWith("/signup") &&
+    !path.startsWith("/verify") &&
     !path.startsWith("/oauth2/callback")
   ) {
     sessionStorage.setItem(RETURN_TO_KEY, path);
@@ -111,11 +117,20 @@ export function consumeReturnToPath(): string {
     saved.startsWith("/") &&
     !saved.startsWith("/login") &&
     !saved.startsWith("/signup") &&
+    !saved.startsWith("/verify") &&
     !saved.startsWith("/oauth2/callback")
   ) {
     return saved;
   }
   return "/papers";
+}
+
+export function saveAuthNotice(code: string): void {
+  try {
+    sessionStorage.setItem(AUTH_NOTICE_KEY, code);
+  } catch {
+    /* ignore */
+  }
 }
 
 export function consumeAuthNotice(): string | null {
@@ -130,4 +145,74 @@ export function consumeAuthNotice(): string | null {
     return "Your session expired. Please sign in again.";
   }
   return null;
+}
+
+export function saveVerifyState(
+  email: string,
+  timing?: { expiresInSeconds?: number; resendAfterSeconds?: number }
+): void {
+  const cleanEmail = email.trim().toLowerCase();
+  try {
+    if (cleanEmail) {
+      sessionStorage.setItem(VERIFY_EMAIL_KEY, cleanEmail);
+    }
+    if (timing) {
+      const payload: VerifyTimingInfo = {
+        expiresInSeconds: timing.expiresInSeconds,
+        resendAfterSeconds: timing.resendAfterSeconds,
+        issuedAt: Date.now(),
+      };
+      sessionStorage.setItem(VERIFY_TIMING_KEY, JSON.stringify(payload));
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+export function readVerifyEmail(stateEmail?: unknown): string {
+  if (typeof stateEmail === "string" && stateEmail.trim() !== "") {
+    return stateEmail.trim().toLowerCase();
+  }
+  try {
+    return sessionStorage.getItem(VERIFY_EMAIL_KEY)?.trim().toLowerCase() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function readVerifyTiming(stateTiming?: {
+  expiresInSeconds?: number;
+  resendAfterSeconds?: number;
+}): VerifyTimingInfo | null {
+  if (
+    stateTiming &&
+    (typeof stateTiming.expiresInSeconds === "number" ||
+      typeof stateTiming.resendAfterSeconds === "number")
+  ) {
+    return {
+      expiresInSeconds: stateTiming.expiresInSeconds,
+      resendAfterSeconds: stateTiming.resendAfterSeconds,
+      issuedAt: Date.now(),
+    };
+  }
+  try {
+    const raw = sessionStorage.getItem(VERIFY_TIMING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as VerifyTimingInfo;
+    if (typeof parsed?.issuedAt === "number") {
+      return parsed;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+export function clearVerifyState(): void {
+  try {
+    sessionStorage.removeItem(VERIFY_EMAIL_KEY);
+    sessionStorage.removeItem(VERIFY_TIMING_KEY);
+  } catch {
+    /* ignore */
+  }
 }

@@ -1,8 +1,9 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ErrorState } from "../components/ErrorState";
 import { IconArrowLeft } from "../components/Icons";
 import { PageContainer } from "../components/PageContainer";
+import { PassageDrawer } from "../components/PassageDrawer";
 import { RelatedPapers } from "../components/RelatedPapers";
 import { ReportSection } from "../components/ReportSection";
 import { ReviewerTimeline } from "../components/ReviewerTimeline";
@@ -19,6 +20,11 @@ export default function ReviewPage() {
 function ReviewWorkspace({ jobId }: { jobId: string }) {
   const { pushToast } = useToast();
   const { setLastJobId, setActiveReviewSummary } = useShellContext();
+
+  const [drawerTarget, setDrawerTarget] = useState<{
+    versionId: string | null;
+    passageRef: string;
+  } | null>(null);
 
   const handleReportRefreshed = useCallback(() => {
     pushToast("Report refreshed", "success");
@@ -75,12 +81,32 @@ function ReviewWorkspace({ jobId }: { jobId: string }) {
           onReconnect={reconnect}
         />
 
+        <ReportSection
+          jobId={jobId}
+          report={report}
+          lifecycle={lifecycle}
+          loading={reportLoading}
+          error={reportError}
+          onRefresh={refreshReport}
+          onRetry={retryReport}
+          onOpenPassage={(versionId, passageRef) =>
+            setDrawerTarget({ versionId, passageRef })
+          }
+        />
+
+        <RelatedPapers
+          related={related}
+          loading={relatedLoading}
+          error={relatedError}
+          onRefresh={refreshRelated}
+        />
+
         <section id="timeline" className="surface-card">
           <div className="section-header">
             <div>
               <h2 className="section-heading">Live activity timeline</h2>
               <p className="section-subcopy">
-                Ordered stream of reviewer lifecycle events delivered over SSE
+                Real-time stream of reviewer updates (with automatic polling fallback).
               </p>
             </div>
           </div>
@@ -88,11 +114,12 @@ function ReviewWorkspace({ jobId }: { jobId: string }) {
           {streamError &&
             !lifecycle.isComplete &&
             !lifecycle.isFailed &&
+            !lifecycle.isPollingFallback &&
             lifecycle.connectionState === "DISCONNECTED" && (
               <ErrorState
                 message={streamError}
                 onRetry={reconnect}
-                retryLabel="Reconnect stream"
+                retryLabel="Reconnect live stream"
               />
             )}
 
@@ -102,24 +129,14 @@ function ReviewWorkspace({ jobId }: { jobId: string }) {
             connectionState={lifecycle.connectionState}
           />
         </section>
-
-        <ReportSection
-          jobId={jobId}
-          report={report}
-          lifecycle={lifecycle}
-          loading={reportLoading}
-          error={reportError}
-          onRefresh={() => void refreshReport()}
-          onRetry={() => void retryReport()}
-        />
-
-        <RelatedPapers
-          related={related}
-          loading={relatedLoading}
-          error={relatedError}
-          onRefresh={() => void refreshRelated()}
-        />
       </div>
+
+      <PassageDrawer
+        open={Boolean(drawerTarget)}
+        versionId={drawerTarget?.versionId ?? null}
+        passageRef={drawerTarget?.passageRef ?? null}
+        onClose={() => setDrawerTarget(null)}
+      />
     </PageContainer>
   );
 }

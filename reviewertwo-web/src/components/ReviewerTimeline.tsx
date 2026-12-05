@@ -1,4 +1,5 @@
 import { memo, useState } from "react";
+import { useDevMode } from "../utils/devMode";
 import { formatDateLabel } from "../utils/paperHelpers";
 import type { ParsedSseEvent } from "../utils/reviewHelpers";
 import type { SseConnectionState } from "../utils/reviewStatus";
@@ -15,9 +16,11 @@ interface ReviewerTimelineProps {
 const TimelineRow = memo(function TimelineRow({
   ev,
   index,
+  devMode,
 }: {
   ev: ParsedSseEvent;
   index: number;
+  devMode: boolean;
 }) {
   const lowerEv = ev.event.toLowerCase();
   const lowerStatus = (ev.status ?? "").toLowerCase();
@@ -29,7 +32,9 @@ const TimelineRow = memo(function TimelineRow({
   const isError =
     lowerEv.includes("error") ||
     lowerEv.includes("fail") ||
-    lowerStatus.includes("fail");
+    lowerEv.includes("timeout") ||
+    lowerStatus.includes("fail") ||
+    lowerStatus.includes("timeout");
 
   return (
     <li className="timeline-row">
@@ -63,7 +68,6 @@ const TimelineRow = memo(function TimelineRow({
           </div>
 
           <div className="timeline-row__meta">
-            {ev.id && <span className="mono-meta">id:{ev.id}</span>}
             {ev.timestamp && (
               <span className="mono-meta tabular-nums">
                 {formatDateLabel(ev.timestamp)}
@@ -74,12 +78,9 @@ const TimelineRow = memo(function TimelineRow({
 
         {ev.message && <p className="timeline-row__message">{ev.message}</p>}
 
-        {typeof ev.parsedData === "object" && ev.parsedData !== null ? (
+        {devMode && typeof ev.parsedData === "object" && ev.parsedData !== null ? (
           <JsonViewer data={ev.parsedData} title="Event payload" />
-        ) : (
-          !ev.message &&
-          ev.rawData && <pre className="timeline-item__raw">{ev.rawData}</pre>
-        )}
+        ) : null}
       </div>
     </li>
   );
@@ -90,6 +91,7 @@ export function ReviewerTimeline({
   rawLog,
   connectionState,
 }: ReviewerTimelineProps) {
+  const [devMode] = useDevMode();
   const [showRawLog, setShowRawLog] = useState(false);
 
   return (
@@ -98,38 +100,41 @@ export function ReviewerTimeline({
         <span className="mono-meta tabular-nums">
           {events.length} {events.length === 1 ? "event" : "events"} recorded
         </span>
-        <button
-          type="button"
-          className="btn btn--ghost btn--sm"
-          onClick={() => setShowRawLog((v) => !v)}
-          aria-expanded={showRawLog}
-        >
-          <IconCode size={14} />
-          <span>{showRawLog ? "Activity feed" : "Raw SSE stream"}</span>
-        </button>
+
+        {devMode && rawLog && (
+          <button
+            type="button"
+            className="btn btn--secondary btn--sm"
+            onClick={() => setShowRawLog((prev) => !prev)}
+            aria-expanded={showRawLog}
+          >
+            <IconCode size={14} />
+            <span>{showRawLog ? "Hide raw log" : "Raw log"}</span>
+          </button>
+        )}
       </div>
 
-      {showRawLog ? (
-        <pre className="log-pre">{rawLog || "(no events received yet)"}</pre>
-      ) : events.length === 0 ? (
+      {events.length === 0 ? (
         <div className="timeline-empty">
-          <IconActivity size={16} />
+          <IconActivity size={18} />
           <span>
-            {connectionState === "CONNECTING"
-              ? "Connecting to review event stream..."
-              : connectionState === "CLOSED"
-                ? "Stream closed with no live events emitted."
-                : connectionState === "DISCONNECTED"
-                  ? "Stream disconnected before events arrived."
-                  : "Waiting for reviewer events from the backend..."}
+            {connectionState === "CLOSED"
+              ? "Review job has finished."
+              : "Waiting for reviewer updates..."}
           </span>
         </div>
       ) : (
-        <ol className="timeline-feed">
-          {events.map((ev, index) => (
-            <TimelineRow key={ev.uid} ev={ev} index={index} />
+        <ol className="timeline-list">
+          {events.map((ev, idx) => (
+            <TimelineRow key={ev.uid} ev={ev} index={idx} devMode={devMode} />
           ))}
         </ol>
+      )}
+
+      {devMode && showRawLog && rawLog && (
+        <pre className="raw-sse-log" aria-label="Raw SSE stream output">
+          {rawLog}
+        </pre>
       )}
     </div>
   );

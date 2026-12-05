@@ -50,10 +50,14 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/api/v1/auth/signup",
                                 "/api/v1/auth/login",
+                                "/api/v1/auth/otp/**",
                                 "/oauth2/**",
                                 "/login/oauth2/**",
                                 "/actuator/health/**",
-                                "/api/v1/evaluation"
+                                "/api/v1/evaluation",
+                                "/swagger-ui/**",
+                                "/swagger-ui.html",
+                                "/v3/api-docs/**"
                         ).permitAll()
 
                         .anyRequest().authenticated()

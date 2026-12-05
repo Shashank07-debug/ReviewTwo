@@ -1,20 +1,32 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { getSections, listPapers, startReview } from "../api";
+import {
+  ApiError,
+  getPassage,
+  getSections,
+  listPapers,
+  startReview,
+} from "../api/client";
+import { ConfirmationDialog } from "../components/ConfirmationDialog";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import {
+  IconActivity,
+  IconAlertCircle,
   IconArrowLeft,
+  IconBookOpen,
+  IconChevronDown,
+  IconChevronRight,
   IconEdit,
   IconPlay,
   IconRefresh,
+  IconTrash,
 } from "../components/Icons";
 import { JsonViewer } from "../components/JsonViewer";
-import { LoadingState } from "../components/LoadingState";
 import { PageContainer } from "../components/PageContainer";
 import { PasteTextDialog } from "../components/PasteTextDialog";
 import { StatusIndicator } from "../components/StatusIndicator";
-import { useToast } from "../utils/toastContext";
+import { useDevMode } from "../utils/devMode";
 import {
   extractPapersList,
   extractSectionsList,
@@ -22,59 +34,82 @@ import {
   getErrorMessage,
   getPaperCreatedAt,
   getPaperId,
+  getPaperReviewJobId,
   getPaperStatus,
   getPaperTitle,
   getPaperVersionId,
   isRecord,
   pickString,
 } from "../utils/paperHelpers";
+import { deletePaper } from "../api/client";
+import { useShellContext } from "../utils/shellContext";
+import { useToast } from "../utils/toastContext";
+
+interface SectionPassageState {
+  loading: boolean;
+  error: string | null;
+  text: string | null;
+  raw: unknown;
+}
 
 export default function PaperDetailPage() {
   const { paperId = "" } = useParams();
   const navigate = useNavigate();
   const { pushToast } = useToast();
+  const { notifyPapersChanged } = useShellContext();
+  const [devMode] = useDevMode();
 
   const [paper, setPaper] = useState<Record<string, unknown> | null>(null);
   const [paperLoading, setPaperLoading] = useState(true);
   const [paperError, setPaperError] = useState<string | null>(null);
 
   const [sectionsRaw, setSectionsRaw] = useState<unknown>(null);
+  const [sections, setSections] = useState<Record<string, unknown>[]>([]);
   const [sectionsLoading, setSectionsLoading] = useState(false);
   const [sectionsError, setSectionsError] = useState<string | null>(null);
 
-  const [reviewLoading, setReviewLoading] = useState(false);
-  const [reviewError, setReviewError] = useState<string | null>(null);
-  const [pasteOpen, setPasteOpen] = useState(false);
+  const [expandedRefs, setExpandedRefs] = useState<Record<string, boolean>>({});
+  const [passagesByRef, setPassagesByRef] = useState<Record<string, SectionPassageState>>({});
 
-  const loadPaperAndSections = useCallback(async () => {
+  const [startingReview, setStartingReview] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewNeedsText, setReviewNeedsText] = useState(false);
+
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const loadDetail = useCallback(async () => {
     setPaperLoading(true);
     setPaperError(null);
+    setSections([]);
+    setSectionsRaw(null);
     setSectionsError(null);
 
     try {
       const data: unknown = await listPapers();
-      const list = extractPapersList(data);
-      const found = list.find((p) => getPaperId(p) === paperId) ?? null;
+      const papers = extractPapersList(data);
+      const found = papers.find((p) => getPaperId(p) === paperId) ?? null;
+
       if (!found) {
+        setPaperError("Manuscript not found in your workspace.");
         setPaper(null);
-        setPaperError(`Paper "${paperId}" not found.`);
         return;
       }
-      setPaper(found);
 
+      setPaper(found);
       const versionId = getPaperVersionId(found);
       if (versionId) {
         setSectionsLoading(true);
         try {
-          const sec: unknown = await getSections(versionId);
-          setSectionsRaw(sec);
+          const secData: unknown = await getSections(versionId);
+          setSectionsRaw(secData);
+          setSections(extractSectionsList(secData));
         } catch (err) {
           setSectionsError(getErrorMessage(err));
         } finally {
           setSectionsLoading(false);
         }
-      } else {
-        setSectionsRaw(null);
       }
     } catch (err) {
       setPaperError(getErrorMessage(err));
@@ -84,79 +119,123 @@ export default function PaperDetailPage() {
   }, [paperId]);
 
   useEffect(() => {
-    let cancelled = false;
-    listPapers()
-      .then(async (data: unknown) => {
-        if (cancelled) return;
-        const list = extractPapersList(data);
-        const found = list.find((p) => getPaperId(p) === paperId) ?? null;
-        if (!found) {
-          setPaper(null);
-          setPaperError(`Paper "${paperId}" not found.`);
-          return;
-        }
-        setPaperError(null);
-        setPaper(found);
+    void loadDetail();
+  }, [loadDetail]);
 
-        const versionId = getPaperVersionId(found);
-        if (versionId) {
-          setSectionsLoading(true);
-          try {
-            const sec: unknown = await getSections(versionId);
-            if (!cancelled) {
-              setSectionsError(null);
-              setSectionsRaw(sec);
-            }
-          } catch (err) {
-            if (!cancelled) setSectionsError(getErrorMessage(err));
-          } finally {
-            if (!cancelled) setSectionsLoading(false);
-          }
-        } else {
-          setSectionsRaw(null);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) setPaperError(getErrorMessage(err));
-      })
-      .finally(() => {
-        if (!cancelled) setPaperLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [paperId]);
-
-  async function handleStartReview() {
-    if (reviewLoading) return;
-    setReviewLoading(true);
-    setReviewError(null);
-    try {
-      const res: unknown = await startReview(paperId);
-      const jobId =
-        pickString(res, ["jobId", "id", "reviewId"]) ??
-        (isRecord(res) ? pickString(res.data, ["jobId", "id"]) : null);
-      if (!jobId) {
-        setReviewError(
-          `Review started, but could not find jobId or id in response: ${JSON.stringify(res)}`
-        );
-        return;
-      }
-      pushToast("Peer review initiated", "success");
-      navigate(`/reviews/${encodeURIComponent(jobId)}`);
-    } catch (err) {
-      setReviewError(getErrorMessage(err));
-    } finally {
-      setReviewLoading(false);
-    }
-  }
-
-  const title = paper ? getPaperTitle(paper) : `Paper ${paperId}`;
+  const title = paper ? getPaperTitle(paper) : "Manuscript";
   const createdAt = paper ? getPaperCreatedAt(paper) : null;
   const versionId = paper ? getPaperVersionId(paper) : null;
   const status = paper ? getPaperStatus(paper) : null;
-  const sections = extractSectionsList(sectionsRaw);
+  const latestReviewJobId = paper ? getPaperReviewJobId(paper) : null;
+
+  const sectionEntries = useMemo(
+    () =>
+      sections.map((sec, idx) => {
+        const heading =
+          pickString(sec, ["heading", "title", "name", "section"]) ??
+          `Section ${idx + 1}`;
+        const ref = pickString(sec, ["ref", "sectionRef", "id"]) ?? `s${idx + 1}`;
+        const wordCount = pickString(sec, ["wordCount", "words"]);
+        const preview = pickString(sec, ["preview", "snippet", "excerpt", "text"]);
+        return { sec, idx, heading, ref, wordCount, preview };
+      }),
+    [sections]
+  );
+
+  const loadSectionPassage = useCallback(
+    async (ref: string) => {
+      if (!versionId || !ref) return;
+      setPassagesByRef((prev) => ({
+        ...prev,
+        [ref]: {
+          loading: true,
+          error: null,
+          text: prev[ref]?.text ?? null,
+          raw: prev[ref]?.raw ?? null,
+        },
+      }));
+      try {
+        const data = await getPassage(versionId, ref);
+        const text =
+          typeof data === "string"
+            ? data
+            : pickString(data, ["text", "content", "passage", "excerpt", "quote", "body"]);
+        setPassagesByRef((prev) => ({
+          ...prev,
+          [ref]: { loading: false, error: null, text, raw: data },
+        }));
+      } catch (err) {
+        setPassagesByRef((prev) => ({
+          ...prev,
+          [ref]: {
+            loading: false,
+            error: getErrorMessage(err),
+            text: null,
+            raw: null,
+          },
+        }));
+      }
+    },
+    [versionId]
+  );
+
+  function toggleSection(ref: string, forceOpen = false) {
+    setExpandedRefs((prev) => {
+      const next = forceOpen ? true : !prev[ref];
+      if (next && !passagesByRef[ref]?.text && !passagesByRef[ref]?.loading) {
+        void loadSectionPassage(ref);
+      }
+      return { ...prev, [ref]: next };
+    });
+  }
+
+  function jumpToSection(ref: string, idx: number) {
+    toggleSection(ref, true);
+    const el = document.getElementById(`sec-row-${idx}`);
+    el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  async function handleStartReview() {
+    if (!paperId || startingReview) return;
+    setStartingReview(true);
+    setReviewError(null);
+    setReviewNeedsText(false);
+    try {
+      const res: unknown = await startReview(paperId);
+      const jobId =
+        pickString(res, ["jobId", "id", "reviewId", "reviewJobId"]) ??
+        (isRecord(res) ? pickString(res.data, ["jobId", "id"]) : null);
+      if (!jobId) {
+        setReviewError("Could not start the review job. Please try again.");
+        return;
+      }
+      pushToast("Multi-agent peer review started", "success");
+      navigate(`/reviews/${encodeURIComponent(jobId)}`);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "INVALID_STATE") {
+        setReviewNeedsText(true);
+      }
+      setReviewError(getErrorMessage(err));
+    } finally {
+      setStartingReview(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!paperId || deleting) return;
+    setDeleting(true);
+    try {
+      await deletePaper(paperId);
+      notifyPapersChanged();
+      pushToast(`Deleted "${title}"`, "success");
+      navigate("/papers", { replace: true });
+    } catch (err) {
+      setReviewError(getErrorMessage(err));
+      setDeleteOpen(false);
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   return (
     <PageContainer>
@@ -167,97 +246,132 @@ export default function PaperDetailPage() {
         </Link>
       </div>
 
-      {paperLoading && <LoadingState label="Loading..." />}
-      {paperError && (
-        <ErrorState
-          message={paperError}
-          onRetry={() => void loadPaperAndSections()}
-        />
+      {paperLoading && (
+        <div className="skeleton-stack" aria-busy="true" aria-label="Loading manuscript">
+          <div className="skeleton-card" />
+          <div className="skeleton-card" />
+        </div>
       )}
 
-      {paper && (
-        <div className="stack-lg">
-          <section className="surface-card manuscript-hero">
-            <div className="manuscript-hero__top">
-              <div className="manuscript-hero__meta">
-                <span className="mono-tag">{paperId}</span>
-                {versionId && (
-                  <span className="mono-meta">version: {versionId}</span>
-                )}
+      {!paperLoading && paperError && (
+        <ErrorState message={paperError} onRetry={() => void loadDetail()} />
+      )}
+
+      {!paperLoading && !paperError && paper && (
+        <div className="stack-lg detail-with-sticky-bar">
+          <section className="surface-card paper-hero-card">
+            <div className="paper-hero__top">
+              <div className="paper-hero__meta">
                 {status && <StatusIndicator label={status} tone="accent" />}
+                <span className="muted-text tabular-nums">
+                  Uploaded {formatDateLabel(createdAt)}
+                </span>
               </div>
-              <button
-                type="button"
-                className="btn btn--ghost btn--sm"
-                onClick={() => void loadPaperAndSections()}
-                disabled={paperLoading}
-              >
-                <IconRefresh size={14} />
-                <span>Refresh</span>
-              </button>
+
+              <div className="paper-hero__actions">
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => void loadDetail()}
+                >
+                  <IconRefresh size={14} />
+                  <span>Refresh</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => setPasteOpen(true)}
+                >
+                  <IconEdit size={14} />
+                  <span>Paste text</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost-danger btn--sm"
+                  onClick={() => setDeleteOpen(true)}
+                >
+                  <IconTrash size={14} />
+                  <span>Delete</span>
+                </button>
+              </div>
             </div>
 
-            <h1 className="manuscript-title">{title}</h1>
+            <h1 className="page-heading">{title}</h1>
 
-            <dl className="meta-strip">
-              <div>
-                <dt>Created</dt>
-                <dd className="tabular-nums">{formatDateLabel(createdAt)}</dd>
-              </div>
-              <div>
-                <dt>Paper ID</dt>
-                <dd className="mono-meta">{paperId}</dd>
-              </div>
+            <div className="paper-meta-strip">
               {versionId && (
-                <div>
-                  <dt>Active version</dt>
-                  <dd className="mono-meta">{versionId}</dd>
+                <div className="meta-kv">
+                  <span className="meta-kv__k">Parse status</span>
+                  <span className="meta-kv__v">
+                    {sections.length > 0
+                      ? `${sections.length} parsed sections`
+                      : status ?? "Version ready"}
+                  </span>
                 </div>
               )}
-            </dl>
-
-            <div className="manuscript-hero__actions">
-              <button
-                type="button"
-                className="btn btn--primary"
-                onClick={() => void handleStartReview()}
-                disabled={reviewLoading}
-              >
-                <IconPlay size={14} />
-                <span>{reviewLoading ? "Starting review..." : "Start review"}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn--secondary"
-                onClick={() => setPasteOpen(true)}
-                disabled={reviewLoading}
-              >
-                <IconEdit size={15} />
-                <span>Add pasted text</span>
-              </button>
+              {latestReviewJobId && (
+                <div className="meta-kv">
+                  <span className="meta-kv__k">Latest review</span>
+                  <Link
+                    to={`/reviews/${encodeURIComponent(latestReviewJobId)}`}
+                    className="btn btn--secondary btn--sm"
+                  >
+                    <IconActivity size={14} />
+                    <span>Open review report</span>
+                  </Link>
+                </div>
+              )}
+              <div className="meta-kv meta-kv--cta detail-desktop-start-cta">
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => void handleStartReview()}
+                  disabled={startingReview}
+                >
+                  <IconPlay size={15} />
+                  <span>{startingReview ? "Starting review..." : "Start review"}</span>
+                </button>
+              </div>
             </div>
 
-            {reviewLoading && (
-              <div className="progress-banner" role="status">
-                <span className="spinner-dot" aria-hidden="true" />
-                <span>Loading... Initiating review pipeline for this manuscript.</span>
+            {reviewError && (
+              <div className="inline-alert inline-alert--error" role="alert">
+                <IconAlertCircle size={16} />
+                <div className="inline-alert__content">
+                  <span>{reviewError}</span>
+                  {reviewNeedsText && (
+                    <div className="inline-alert__actions">
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--sm"
+                        onClick={() => setPasteOpen(true)}
+                      >
+                        <IconEdit size={14} />
+                        <span>Paste manuscript text</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
-            {reviewError && <ErrorState message={reviewError} />}
 
-            <JsonViewer data={paper} title="Paper raw JSON" />
+            {devMode && (
+              <div className="paper-hero__json">
+                <JsonViewer data={paper} title="Manuscript metadata JSON" />
+              </div>
+            )}
           </section>
 
           <section className="surface-card">
             <div className="section-header">
               <div>
-                <h2 className="section-heading">Manuscript sections</h2>
+                <h2 className="section-heading">Extracted sections</h2>
                 <p className="section-subcopy">
-                  Parsed structural sections returned for the active version
+                  Tap any section below to inspect the exact parsed passage sent to reviewers.
                 </p>
               </div>
-              {sections.length > 0 && (
-                <span className="mono-meta tabular-nums">
+              {versionId && (
+                <span className="pill pill--neutral tabular-nums">
                   {sections.length} {sections.length === 1 ? "section" : "sections"}
                 </span>
               )}
@@ -265,92 +379,172 @@ export default function PaperDetailPage() {
 
             {!versionId && (
               <EmptyState
-                title="No version ID on this paper"
-                description="Upload a PDF or submit pasted text to generate a parsed manuscript version."
+                icon={<IconBookOpen size={22} />}
+                title="No parsed version yet"
+                description="Paste manuscript text to parse sections and start peer review."
+                action={
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    onClick={() => setPasteOpen(true)}
+                  >
+                    <IconEdit size={15} />
+                    <span>Paste text</span>
+                  </button>
+                }
               />
             )}
 
-            {versionId && sectionsLoading && <LoadingState label="Loading..." />}
-            {versionId && sectionsError && (
-              <ErrorState
-                message={sectionsError}
-                onRetry={() => void loadPaperAndSections()}
-              />
-            )}
-
-            {versionId && !sectionsLoading && !sectionsError && sections.length === 0 && (
-              <EmptyState
-                title="No structured sections returned"
-                description="Inspect the raw response JSON below for the full payload."
-              />
-            )}
-
-            {sections.length > 1 && (
-              <nav className="sections-jump-nav" aria-label="Manuscript sections">
-                {sections.map((sec, idx) => {
-                  const secTitle =
-                    pickString(sec, ["title", "heading", "name", "label"]) ??
-                    `Section ${idx + 1}`;
-                  return (
-                    <a
-                      key={`nav-${idx}`}
-                      href={`#manuscript-section-${idx}`}
-                      className="sections-jump-link"
-                    >
-                      <span className="mono-meta tabular-nums">
-                        {String(idx + 1).padStart(2, "0")}
-                      </span>
-                      <span>{secTitle}</span>
-                    </a>
-                  );
-                })}
-              </nav>
-            )}
-
-            {sections.length > 0 && (
-              <div className="sections-list">
-                {sections.map((sec, idx) => {
-                  const secTitle =
-                    pickString(sec, ["title", "heading", "name", "label"]) ??
-                    `Section ${idx + 1}`;
-                  const secRef = pickString(sec, ["ref", "sectionRef", "id", "index"]);
-                  const secBody = pickString(sec, [
-                    "text",
-                    "content",
-                    "body",
-                    "summary",
-                    "excerpt",
-                  ]);
-                  return (
-                    <article
-                      id={`manuscript-section-${idx}`}
-                      key={secRef ?? idx}
-                      className="section-item"
-                    >
-                      <div className="section-item__head">
-                        <span className="section-item__num tabular-nums">
-                          {String(idx + 1).padStart(2, "0")}
-                        </span>
-                        <h3 className="section-item__title">{secTitle}</h3>
-                        {secRef && <span className="mono-tag">{secRef}</span>}
-                      </div>
-                      {secBody && <p className="section-item__body">{secBody}</p>}
-                    </article>
-                  );
-                })}
+            {versionId && sectionsLoading && (
+              <div className="skeleton-stack" aria-busy="true" aria-label="Loading sections">
+                <div className="skeleton-card" />
+                <div className="skeleton-card" />
               </div>
             )}
 
-            {sectionsRaw !== null && (
-              <div className="section-json-wrap">
-                <JsonViewer
-                  data={sectionsRaw}
-                  title="Sections raw JSON"
-                  defaultOpen={sections.length === 0}
-                />
+            {versionId && !sectionsLoading && sectionsError && (
+              <ErrorState message={sectionsError} onRetry={() => void loadDetail()} />
+            )}
+
+            {versionId && !sectionsLoading && !sectionsError && sectionEntries.length === 0 && (
+              <EmptyState
+                icon={<IconBookOpen size={22} />}
+                title="No sections extracted"
+                description="Paste structured manuscript text so headings and passages can be indexed."
+                action={
+                  <button
+                    type="button"
+                    className="btn btn--secondary"
+                    onClick={() => setPasteOpen(true)}
+                  >
+                    <IconEdit size={15} />
+                    <span>Paste text</span>
+                  </button>
+                }
+              />
+            )}
+
+            {versionId && !sectionsLoading && !sectionsError && sectionEntries.length > 0 && (
+              <>
+                <div className="section-chips-strip" aria-label="Section quick jump">
+                  {sectionEntries.map((item) => (
+                    <button
+                      key={`chip-${item.ref}-${item.idx}`}
+                      type="button"
+                      className={`section-chip${
+                        expandedRefs[item.ref] ? " section-chip--active" : ""
+                      }`}
+                      onClick={() => jumpToSection(item.ref, item.idx)}
+                    >
+                      <span className="mono-meta">{item.ref}</span>
+                      <span>{item.heading}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="accordion-list">
+                  {sectionEntries.map((item) => {
+                    const isOpen = Boolean(expandedRefs[item.ref]);
+                    const passageState = passagesByRef[item.ref];
+                    return (
+                      <div
+                        key={`sec-${item.ref}-${item.idx}`}
+                        id={`sec-row-${item.idx}`}
+                        className={`accordion-item${isOpen ? " accordion-item--open" : ""}`}
+                      >
+                        <button
+                          type="button"
+                          className="accordion-trigger"
+                          aria-expanded={isOpen}
+                          onClick={() => toggleSection(item.ref)}
+                        >
+                          <div className="accordion-trigger__left">
+                            <span className="mono-tag">{item.ref}</span>
+                            <span className="accordion-trigger__title">
+                              {item.heading}
+                            </span>
+                          </div>
+                          <div className="accordion-trigger__right">
+                            {item.wordCount && (
+                              <span className="muted-text tabular-nums">
+                                {item.wordCount} words
+                              </span>
+                            )}
+                            {isOpen ? (
+                              <IconChevronDown size={16} />
+                            ) : (
+                              <IconChevronRight size={16} />
+                            )}
+                          </div>
+                        </button>
+
+                        {!isOpen && item.preview && (
+                          <p className="accordion-preview">{item.preview}</p>
+                        )}
+
+                        {isOpen && (
+                          <div className="accordion-body">
+                            {passageState?.loading && (
+                              <div className="skeleton-card" aria-busy="true" />
+                            )}
+                            {passageState?.error && (
+                              <ErrorState
+                                message={passageState.error}
+                                onRetry={() => void loadSectionPassage(item.ref)}
+                              />
+                            )}
+                            {!passageState?.loading && !passageState?.error && (
+                              <div className="stack-sm">
+                                {passageState?.text ? (
+                                  <blockquote className="passage-quote">
+                                    {passageState.text}
+                                  </blockquote>
+                                ) : item.preview ? (
+                                  <blockquote className="passage-quote">
+                                    {item.preview}
+                                  </blockquote>
+                                ) : (
+                                  <p className="muted-text">
+                                    No passage excerpt returned for {item.ref}.
+                                  </p>
+                                )}
+                                {devMode && passageState?.raw ? (
+                                  <JsonViewer
+                                    data={passageState.raw}
+                                    title="Passage JSON"
+                                  />
+                                ) : null}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {devMode && sectionsRaw !== null && (
+              <div className="library-debug">
+                <JsonViewer data={sectionsRaw} title="Raw sections JSON" />
               </div>
             )}
           </section>
+        </div>
+      )}
+
+      {!paperLoading && !paperError && paper && (
+        <div className="mobile-sticky-cta-bar">
+          <button
+            type="button"
+            className="btn btn--primary btn--full"
+            onClick={() => void handleStartReview()}
+            disabled={startingReview}
+          >
+            <IconPlay size={16} />
+            <span>{startingReview ? "Starting review..." : "Start review"}</span>
+          </button>
         </div>
       )}
 
@@ -360,9 +554,23 @@ export default function PaperDetailPage() {
         paperTitle={title}
         onClose={() => setPasteOpen(false)}
         onSuccess={() => {
-          pushToast("Manuscript text saved", "success");
-          void loadPaperAndSections();
+          pushToast("Manuscript text saved and parsed", "success");
+          notifyPapersChanged();
+          void loadDetail();
         }}
+      />
+
+      <ConfirmationDialog
+        open={deleteOpen}
+        title="Delete manuscript?"
+        description={`This permanently removes "${title}" and its parsed versions.`}
+        confirmLabel="Delete manuscript"
+        danger
+        loading={deleting}
+        onClose={() => {
+          if (!deleting) setDeleteOpen(false);
+        }}
+        onConfirm={() => void handleDelete()}
       />
     </PageContainer>
   );

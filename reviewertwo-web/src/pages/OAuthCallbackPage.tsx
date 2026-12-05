@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ApiError, clearToken, me, setToken } from "../api";
+import { ApiError, clearToken, me, setToken } from "../api/client";
 import { BrandMark, IconAlert, IconArrowLeft } from "../components/Icons";
 import {
   AUTH_NOTICE_KEY,
   consumeReturnToPath,
   parseOAuthCallbackFragment,
+  parseOAuthErrorFromSearch,
+  saveAuthNotice,
   SESSION_ACTIVE_KEY,
 } from "../utils/oauthHelpers";
 import { getErrorMessage } from "../utils/paperHelpers";
@@ -16,16 +18,13 @@ const CALLBACK_TIMEOUT_MS = 30000;
 export default function OAuthCallbackPage() {
   const navigate = useNavigate();
 
-  // Capture the fragment once in state initializer (safe across StrictMode remounts)
-  const [parsed] = useState(() =>
-    parseOAuthCallbackFragment(window.location.hash)
-  );
-  const [error, setError] = useState<string | null>(parsed.errorMessage);
+  const [parsed] = useState(() => parseOAuthCallbackFragment(window.location.hash));
+  const [searchError] = useState(() => parseOAuthErrorFromSearch(window.location.search));
+  const [error, setError] = useState<string | null>(searchError ?? parsed.errorMessage);
   const [coldStartHint, setColdStartHint] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
-    // Always clear URL fragment before any async work
     if (window.location.hash) {
       window.history.replaceState(
         {},
@@ -34,12 +33,14 @@ export default function OAuthCallbackPage() {
       );
     }
 
-    const token = parsed.token;
-    if (!token) {
+    if (searchError || !parsed.token) {
       clearToken();
+      saveAuthNotice("oauth_failed");
+      navigate("/login", { replace: true });
       return;
     }
 
+    const token = parsed.token;
     let cancelled = false;
     setToken(token);
     sessionStorage.setItem(AUTH_NOTICE_KEY, "invalid_token");
@@ -70,9 +71,8 @@ export default function OAuthCallbackPage() {
         clearToken();
         sessionStorage.removeItem(AUTH_NOTICE_KEY);
         if (err instanceof ApiError && err.status === 401) {
-          setError(
-            "Your authentication token is invalid or expired. Please sign in again."
-          );
+          saveAuthNotice("invalid_token");
+          navigate("/login", { replace: true });
           return;
         }
         setError(getErrorMessage(err));
@@ -87,9 +87,7 @@ export default function OAuthCallbackPage() {
       window.clearTimeout(coldStartTimer);
       window.clearTimeout(timeoutTimer);
     };
-  }, [parsed.token, navigate, retryCount]);
-
-  const canRetry = Boolean(parsed.token) && Boolean(error);
+  }, [parsed.token, searchError, navigate, retryCount]);
 
   return (
     <div className="oauth-callback-page">
@@ -99,49 +97,43 @@ export default function OAuthCallbackPage() {
           <span className="brand-wordmark">ReviewerTwo</span>
         </div>
 
-        {!error ? (
-          <div className="oauth-callback-body" role="status" aria-live="polite">
-            <div className="oauth-callback-status">
-              <span className="spinner-dot" aria-hidden="true" />
-              <h1 className="oauth-callback-title">Completing Google sign-in</h1>
+        {error ? (
+          <div className="stack-md">
+            <div className="inline-alert inline-alert--error" role="alert">
+              <IconAlert size={16} />
+              <span>{error}</span>
             </div>
-            <p className="oauth-callback-desc">
-              {coldStartHint
-                ? "Waking up the server… This first request may take a few seconds."
-                : "Verifying your session with ReviewerTwo…"}
-            </p>
+            <div className="oauth-callback-actions">
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => {
+                  setError(null);
+                  setRetryCount((c) => c + 1);
+                }}
+              >
+                Try again
+              </button>
+              <Link to="/login" className="btn btn--secondary">
+                <IconArrowLeft size={15} />
+                <span>Back to Sign in</span>
+              </Link>
+            </div>
           </div>
         ) : (
-          <div className="oauth-callback-body">
-            <div className="oauth-callback-error" role="alert">
-              <span className="icon-box">
-                <IconAlert size={18} />
-              </span>
-              <div>
-                <h1 className="oauth-callback-title">Sign-in could not be completed</h1>
-                <p className="oauth-callback-desc">{error}</p>
-              </div>
-            </div>
-
-            <div className="oauth-callback-actions">
-              <Link to="/login" className="btn btn--primary">
-                <IconArrowLeft size={15} />
-                <span>Back to sign in</span>
-              </Link>
-              {canRetry && (
-                <button
-                  type="button"
-                  className="btn btn--secondary"
-                  onClick={() => {
-                    setError(null);
-                    setColdStartHint(false);
-                    setRetryCount((c) => c + 1);
-                  }}
-                >
-                  Retry verification
-                </button>
-              )}
-            </div>
+          <div className="oauth-verifying-state" aria-live="polite">
+            <span className="spinner-lg" aria-hidden="true" />
+            <h1 className="oauth-verifying-state__title">
+              Completing Google sign-in...
+            </h1>
+            <p className="oauth-verifying-state__desc">
+              Verifying your workspace session. You will be redirected automatically.
+            </p>
+            {coldStartHint && (
+              <p className="oauth-verifying-state__hint">
+                Waking up the review server — this can take a few seconds.
+              </p>
+            )}
           </div>
         )}
       </div>

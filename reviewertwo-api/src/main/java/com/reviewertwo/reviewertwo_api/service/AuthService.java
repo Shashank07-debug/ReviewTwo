@@ -3,9 +3,11 @@ package com.reviewertwo.reviewertwo_api.service;
 import com.reviewertwo.reviewertwo_api.dto.request.LoginRequest;
 import com.reviewertwo.reviewertwo_api.dto.request.SignupRequest;
 import com.reviewertwo.reviewertwo_api.dto.response.AuthResponse;
+import com.reviewertwo.reviewertwo_api.dto.response.OtpSentResponse;
 import com.reviewertwo.reviewertwo_api.dto.response.UserProfileResponse;
 import com.reviewertwo.reviewertwo_api.entity.UserEntity;
 import com.reviewertwo.reviewertwo_api.enums.AuthProvider;
+import com.reviewertwo.reviewertwo_api.exception.ApiException;
 import com.reviewertwo.reviewertwo_api.repository.UserRepository;
 import java.util.Locale;
 import java.util.UUID;
@@ -21,33 +23,57 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final OtpService otpService;
 
     public AuthService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
-                       JwtService jwtService) {
+                       JwtService jwtService,
+                       OtpService otpService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.otpService = otpService;
     }
 
+    /** Creates an unverified account and emails a code. No token until the code is verified. */
     @Transactional
-    public AuthResponse signup(SignupRequest request) {
+    public OtpSentResponse signup(SignupRequest request) {
         String email = normalize(request.email());
-        if (userRepository.existsByEmail(email)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Email already registered");
+        String name = request.name().trim();
+        String hash = passwordEncoder.encode(request.password());
+
+        UserEntity existing = userRepository.findByEmail(email).orElse(null);
+        if (existing != null) {
+            if (existing.isEmailVerified() || existing.getProvider() != AuthProvider.LOCAL) {
+                throw new ApiException(HttpStatus.CONFLICT, "EMAIL_TAKEN",
+                        "An account with this email already exists. Sign in instead.");
+            }
+            existing.resetUnverifiedLocal(name, hash); // abandoned signup, let them retry
+        } else {
+            userRepository.save(UserEntity.local(name, email, hash));
         }
-        UserEntity user = userRepository.save(
-                UserEntity.local(request.name().trim(), email, passwordEncoder.encode(request.password())));
-        return toResponse(user);
+        return otpService.request(email); // if the email fails, the whole signup rolls back
     }
 
-    @Transactional(readOnly = true)
     public AuthResponse login(LoginRequest request) {
         UserEntity user = userRepository.findByEmail(normalize(request.email()))
-                .orElseThrow(AuthService::invalidCredentials);
-        if (user.getPasswordHash() == null
-                || !passwordEncoder.matches(request.password(), user.getPasswordHash())) {
-            throw invalidCredentials();
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND",
+                        "No account found with this email."));
+        if (user.getPasswordHash() == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "USE_GOOGLE_LOGIN",
+                    "This account uses Google sign-in. Use Continue with Google.");
+        }
+        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "WRONG_PASSWORD", "Incorrect password.");
+        }
+        if (!user.isEmailVerified()) {
+            try {
+                otpService.request(user.getEmail());
+            } catch (ApiException e) {
+                if (!e.getCode().startsWith("OTP_")) throw e; // cooldown/limit: a code was already sent
+            }
+            throw new ApiException(HttpStatus.FORBIDDEN, "EMAIL_NOT_VERIFIED",
+                    "Please verify your email. We sent you a code.");
         }
         return toResponse(user);
     }
@@ -59,6 +85,10 @@ public class AuthService {
         UserEntity user = userRepository.findByEmail(normalized)
                 .orElseGet(() -> userRepository.save(
                         UserEntity.oauth(displayName, normalized, provider, providerId)));
+        if (!user.isEmailVerified()) {
+            // Google proved ownership of this email, so drop any password set by an unverified signup
+            user.claimByVerifiedProvider(provider, providerId);
+        }
         return toResponse(user);
     }
 
@@ -80,9 +110,5 @@ public class AuthService {
 
     private static String normalize(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
-    }
-
-    private static ResponseStatusException invalidCredentials() {
-        return new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
     }
 }
